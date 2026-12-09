@@ -53,9 +53,9 @@ branch and `dirty` before the diff), so run it from an up-to-date `main`.
 
 1. In Dokploy, create an API key. Where `op` can write, run `deploy/op-init.sh`: it creates the 1Password
    item with a generated password and encryption key. **Without `WF_SECRET_KEY` neither the database nor
-   its backups can be opened.** The host also needs read access to
-   `op://env-devsrvr/tailscale-apps/oauth-client-secret`, the Tailscale OAuth client the rollout mints the
-   sidecar's single-use key with.
+   its backups can be opened.** The host also needs read access to the secret of a Tailscale OAuth client,
+   which the rollout mints the sidecar's single-use key with: `TS_KEY_REF` names its 1Password reference
+   (the default is in `deploy/dokploy-rollout.sh`).
 2. Write `~/.config/wf-sync/config.yaml` from `config.example.yaml`. It holds no secrets, only `${NAME}`.
 3. From `apps/wf-sync/deploy`, run `dokploy-rollout.sh --check`: it reads only and prints the compose and
    `config.yaml` diffs and each env name as new, changed, same or removed. Then `dokploy-rollout.sh --apply`
