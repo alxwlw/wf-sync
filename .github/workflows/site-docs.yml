@@ -1,14 +1,13 @@
 name: site docs
-# A pull request that changes a Markdown file builds the site with the documents of that pull request (job check);
-# a push to main that changes a file of the docs map calls the deploy hook of the site (job rebuild).
+# Every pull request runs the check job: the reusable workflow of the site builds the site with the documents of that
+# pull request when the pull request can change them (a Markdown file, an image or this workflow changed, a file
+# deleted or its type changed), and skips the build otherwise. A push to main that changes a file of the docs map
+# calls the deploy hook of the site (job rebuild).
 # The push.paths list repeats the files of this product in the product map of the site (the products module in the
-# lib directory of alxwlw/alxwlw-com) and the workflow itself: a map file missing from this list does not rebuild
-# the site.
+# lib directory of alxwlw/alxwlw-com) and the workflow itself: a map file missing from this list would not rebuild
+# the site, so the build of the site stops on it.
 on:
   pull_request:
-    paths:
-      - '**.md'
-      - '.github/workflows/site-docs.yml'
   push:
     branches: [main]
     paths:
