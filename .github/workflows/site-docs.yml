@@ -23,9 +23,10 @@ concurrency:
 jobs:
   check:
     if: github.event_name == 'pull_request'
-    uses: alxwlw/alxwlw-com/.github/workflows/docs-check.yml@main
+    uses: alxwlw/alxwlw-com/.github/workflows/docs-check.yml@feat-cld/dx-292-docs-check-gaps
     with:
       product: wf-sync
+      site-ref: feat-cld/dx-292-docs-check-gaps
   rebuild:
     if: github.event_name == 'push' && github.repository == 'alxwlw/wf-sync'
     runs-on: ubuntu-latest
