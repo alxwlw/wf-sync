@@ -11,7 +11,6 @@ on:
   push:
     branches: [main]
     paths:
-      - 'apps/wf-sync/README.md'
       - '.github/workflows/site-docs.yml'
 # The check job gets no secrets and its token needs only contents: read; the rebuild job needs no token at all.
 permissions:
