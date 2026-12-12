@@ -1,0 +1,48 @@
+name: site docs
+# A pull request that changes a Markdown file builds the site with the documents of that pull request (job check);
+# a push to main that changes a file of the docs map calls the deploy hook of the site (job rebuild).
+# The push.paths list repeats the files of this product in the product map of the site (the products module in the
+# lib directory of alxwlw/alxwlw-com) and the workflow itself: a map file missing from this list does not rebuild
+# the site.
+on:
+  pull_request:
+    paths:
+      - '**.md'
+      - '.github/workflows/site-docs.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/wf-sync/README.md'
+      - '.github/workflows/site-docs.yml'
+# The check job gets no secrets and its token needs only contents: read; the rebuild job needs no token at all.
+permissions:
+  contents: read
+# A pull request cancels its previous run; a push to main is never cancelled: a group with run_id is unique.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    uses: alxwlw/alxwlw-com/.github/workflows/docs-check.yml@main
+    with:
+      product: wf-sync
+  rebuild:
+    if: github.event_name == 'push' && github.repository == 'alxwlw/wf-sync'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      # The address of the hook is a secret: curl runs without -v, the response body goes to /dev/null and
+      # --show-error prints only the error text, without the address; the step has no set -x.
+      - name: Call the deploy hook of the site
+        env:
+          SITE_DEPLOY_HOOK_URL: ${{ secrets.SITE_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$SITE_DEPLOY_HOOK_URL" ]; then
+            echo '::error::the secret SITE_DEPLOY_HOOK_URL is not set'
+            exit 1
+          fi
+          curl --fail --silent --show-error --output /dev/null \
+            --retry 3 --max-time 30 --request POST "$SITE_DEPLOY_HOOK_URL"
+          echo 'the site rebuild is queued'
