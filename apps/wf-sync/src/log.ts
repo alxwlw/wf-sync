@@ -29,3 +29,4 @@ export function createLogger(scope = 'wf-sync'): Logger {
 		child: (s) => createLogger(`${scope}:${s}`),
 	};
 }
+// probe: a code-only change; the docs check must skip the build
