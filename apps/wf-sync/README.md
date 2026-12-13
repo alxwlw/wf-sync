@@ -34,6 +34,8 @@ docker compose run --rm wf-sync dry-run   # what would be written, nothing is wr
 docker compose up -d                      # Wealthfolio + a sync every interval_minutes
 ```
 
+Follow the syncs with `docker compose logs -f wf-sync`.
+
 Wealthfolio is on http://localhost:8088. Already running one? Drop the `wealthfolio` service and point
 `wealthfolio.url` in `config.yaml` at it. The desktop app has no HTTP API; the server build does.
 
