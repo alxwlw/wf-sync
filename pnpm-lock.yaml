@@ -184,14 +184,14 @@ settings:
 catalogs:
   dev:
     '@alxwlw/oxlint-config':
-      specifier: 1.20.0
-      version: 1.20.0
+      specifier: 1.21.0
+      version: 1.21.0
     '@alxwlw/stack':
-      specifier: 1.20.0
-      version: 1.20.0
+      specifier: 1.21.0
+      version: 1.21.0
     '@alxwlw/tsconfig':
-      specifier: 1.20.0
-      version: 1.20.0
+      specifier: 1.21.0
+      version: 1.21.0
     '@types/bun':
       specifier: 1.4.5
       version: 1.4.5
@@ -214,13 +214,13 @@ importers:
     devDependencies:
       '@alxwlw/oxlint-config':
         specifier: catalog:dev
-        version: 1.20.0(oxlint-tsgolint@7.0.2008)(oxlint@1.95.0(oxlint-tsgolint@7.0.2008))
+        version: 1.21.0(oxlint-tsgolint@7.0.2008)(oxlint@1.95.0(oxlint-tsgolint@7.0.2008))
       '@alxwlw/stack':
         specifier: catalog:dev
-        version: 1.20.0
+        version: 1.21.0
       '@alxwlw/tsconfig':
         specifier: catalog:dev
-        version: 1.20.0
+        version: 1.21.0
       oxfmt:
         specifier: catalog:dev
         version: 0.80.0
@@ -245,7 +245,7 @@ importers:
     devDependencies:
       '@alxwlw/tsconfig':
         specifier: catalog:dev
-        version: 1.20.0
+        version: 1.21.0
       '@types/bun':
         specifier: catalog:dev
         version: 1.4.5
@@ -255,8 +255,8 @@ importers:
 
 packages:
 
-  '@alxwlw/oxlint-config@1.20.0':
-    resolution: {integrity: sha512-a4P874efU1H7LeoslBzQQ21K7QKsFTBIUbzGin8bomDMe9/7lLHQ+pkdRtkSmvrS2cwEQpsT4Dw3dT/Ba3E3xA==}
+  '@alxwlw/oxlint-config@1.21.0':
+    resolution: {integrity: sha512-zSC6CihN3ZRGropU6BzFXe9kDIfsa9PzrN4gGQ/ateGDSCkD+4MMB0R7eMO5a6iE0yl3wSHqRw0ULzkwMfvMhA==}
     peerDependencies:
       oxlint: '>=1.74.0'
       oxlint-tsgolint: '>=0.25.0'
@@ -264,20 +264,20 @@ packages:
       oxlint-tsgolint:
         optional: true
 
-  '@alxwlw/repo-rules@1.20.0':
-    resolution: {integrity: sha512-wQ++kXvAJxCrso3vhyTSxpQKaNX9mheUnVtxDwgh5VmlmaZstay2Miwhz6Zno/MPFnMzhp53imXfohHYOl8CJw==}
+  '@alxwlw/repo-rules@1.21.0':
+    resolution: {integrity: sha512-RS5uD8QYjji3zfyWrDPOIACjURRjq8JPOVpYhO1PPU2T6qnWZJQebs/TUB4DAPVXa5yPXj6FBPm5Y6w1qnX1qA==}
     engines: {node: '>=20'}
     hasBin: true
 
-  '@alxwlw/stack-engine@1.20.0':
-    resolution: {integrity: sha512-MHwFlY67s6j/WxdsxOejQ1syez+XeUS1GAnwd2wu62DkAZtscsyz7SNySde+tOwtC8whO8CWWv4sqtbdH5b0tA==}
+  '@alxwlw/stack-engine@1.21.0':
+    resolution: {integrity: sha512-ERfFA1WsioNNSaa5fqa3LNZeJFSDRQbj0/gsmsbqvwS+nlzIVKLyyL8FnxZ7PfUOtXz/5hj/K1S7S5GY5qFndw==}
 
-  '@alxwlw/stack@1.20.0':
-    resolution: {integrity: sha512-s2dIXbN1KHNGg8ovE52QWMAWzCxgwT76HFpelGdcpigWQdHEfSDa04L0emL52O+E228MOEeqal7yyQ6D1HL+gA==}
+  '@alxwlw/stack@1.21.0':
+    resolution: {integrity: sha512-ixrYn9z9NgVLAYfVE9htrP3Ll3zJx6TvxsbcKjlGctYa9qujIiVIt5OZkGG+BXKRn/HpeVzNV4pF7gsMKmgmlg==}
     hasBin: true
 
-  '@alxwlw/tsconfig@1.20.0':
-    resolution: {integrity: sha512-2ku2vIo0arWDTG00Eocth7JYgHJ0Kgj8Mwhw9+z/2eIzWfuRqn1+hikP0/TzhPTsL+eYwyWtwCPhlnuDW/PnOg==}
+  '@alxwlw/tsconfig@1.21.0':
+    resolution: {integrity: sha512-zeH7g+Qky3pKuNNnZYYEsgEcs0XjNnfwAK9LIEFphL4sbauNJqW1qvADb+juFcBnCl12qCp3tfZ/oOvc4IYh3A==}
 
   '@microsoft/tsdoc-config@0.18.3':
     resolution: {integrity: sha512-0I0rGXo1eJziw3EEErkDS9p/0RzBcyOiV+zbSDqOZTeURmhtut+WIvpih0LM5g+ZpZ9SyFxDfkhAcl/r8e2zGw==}
@@ -1161,7 +1161,7 @@ packages:
 
 snapshots:
 
-  '@alxwlw/oxlint-config@1.20.0(oxlint-tsgolint@7.0.2008)(oxlint@1.95.0(oxlint-tsgolint@7.0.2008))':
+  '@alxwlw/oxlint-config@1.21.0(oxlint-tsgolint@7.0.2008)(oxlint@1.95.0(oxlint-tsgolint@7.0.2008))':
     dependencies:
       '@microsoft/tsdoc': 0.17.1
       '@microsoft/tsdoc-config': 0.18.3
@@ -1169,11 +1169,11 @@ snapshots:
     optionalDependencies:
       oxlint-tsgolint: 7.0.2008
 
-  '@alxwlw/repo-rules@1.20.0': {}
+  '@alxwlw/repo-rules@1.21.0': {}
 
-  '@alxwlw/stack-engine@1.20.0':
+  '@alxwlw/stack-engine@1.21.0':
     dependencies:
-      '@alxwlw/repo-rules': 1.20.0
+      '@alxwlw/repo-rules': 1.21.0
       json5: 2.2.3
       jsonc-parser: 3.3.1
       markdownlint-cli2: 0.24.2
@@ -1181,14 +1181,14 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@alxwlw/stack@1.20.0':
+  '@alxwlw/stack@1.21.0':
     dependencies:
-      '@alxwlw/repo-rules': 1.20.0
-      '@alxwlw/stack-engine': 1.20.0
+      '@alxwlw/repo-rules': 1.21.0
+      '@alxwlw/stack-engine': 1.21.0
     transitivePeerDependencies:
       - supports-color
 
-  '@alxwlw/tsconfig@1.20.0': {}
+  '@alxwlw/tsconfig@1.21.0': {}
 
   '@microsoft/tsdoc-config@0.18.3':
     dependencies:

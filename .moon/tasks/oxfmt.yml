@@ -2,24 +2,18 @@ $schema: 'https://moonrepo.dev/schemas/tasks.json'
 
 # Canon file — sync-managed (group moon-tasks): edits happen in alxwlw/stack, not here.
 # oxfmt reads .prettierignore natively — no --ignore-path flag needed.
-
-fileGroups:
-  sources:
-    - 'src/**/*'
-  tests:
-    - 'tests/**/*'
-  configs:
-    - '*.{json,yml,yaml,mjs,cjs,ts}'
+# Optional files are brace globs ('{a,b}', '/{a,b}'): moon warns on every run about a listed file that does not exist, a glob matching nothing stays silent.
 
 tasks:
   format:
     command: 'bun'
     args: ['run', '--bun', 'oxfmt', '--check', '.']
     inputs:
-      - '@group(sources)'
-      - '@group(tests)'
-      - '@group(configs)'
+      # `oxfmt --check .` reads every file of the project, not only sources and configs.
+      - '**/*'
       - '/.oxfmtrc.jsonc'
       - '/.prettierignore'
+      - '/pnpm-lock.yaml'
+      - '/{.prototools,.editorconfig,.gitignore}'
     options:
       runFromWorkspaceRoot: false

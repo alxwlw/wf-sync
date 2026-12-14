@@ -5,7 +5,9 @@ $schema: 'https://moonrepo.dev/schemas/tasks.json'
 # sets options.mergeArgs: 'replace' — moon 2.x APPENDS inherited args otherwise.
 # typecheck runs `tsc --noEmit`: projects with `references` (the @alxwlw/tsconfig refs/nest presets)
 # need their references built first — override args with `tsc --build` (mergeArgs: 'replace') or
-# hand-roll the task.
+# hand-roll the task. An override calls the compiler in the same form as below, not with moon's
+# workspace-root token, or its hash differs in every checkout.
+# Optional files are brace globs ('{a,b}', '/{a,b}'): moon warns on every run about a listed file that does not exist, a glob matching nothing stays silent.
 
 fileGroups:
   sources:
@@ -18,12 +20,19 @@ tasks:
     command: 'bun'
     # Explicit root compiler: a project-local `typescript` bin (an alias to an older TS, say)
     # would shadow TS 7 in that project's node_modules/.bin.
-    args: ['run', '--bun', '$workspaceRoot/node_modules/typescript/bin/tsc', '--noEmit']
+    # The path is a shell variable, not moon's workspace-root token: moon puts the literal in the
+    # task hash and the task's shell expands it, so the hash is the same in every checkout (the
+    # token would expand to an absolute path inside the hash). The double quotes keep a root path
+    # with spaces whole. The form needs the shell, hence `shell: true` below.
+    args: ['run', '--bun', '"$MOON_WORKSPACE_ROOT/node_modules/typescript/bin/tsc"', '--noEmit']
     inputs:
       - '@group(sources)'
       - '@group(tests)'
       - 'tsconfig.json'
       - '/tsconfig.options.json'
       - '/pnpm-lock.yaml'
+      - '/{.prototools,package.json}'
+      - '{package.json,bunfig.toml}'
     options:
       runFromWorkspaceRoot: false
+      shell: true

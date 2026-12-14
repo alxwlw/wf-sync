@@ -2,10 +2,13 @@ $schema: 'https://moonrepo.dev/schemas/tasks.json'
 
 # Canon file — sync-managed (group moon-tasks): edits happen in alxwlw/stack, not here.
 # Pair with @alxwlw/oxlint-config presets in the repo root .oxlintrc.json.
+# Optional files are brace globs ('{a,b}', '/{a,b}'): moon warns on every run about a listed file that does not exist, a glob matching nothing stays silent.
 
 fileGroups:
   sources:
     - 'src/**/*'
+  tests:
+    - 'tests/**/*'
 
 tasks:
   lint:
@@ -24,9 +27,13 @@ tasks:
       ]
     inputs:
       - '@group(sources)'
+      # Type-aware lint loads the whole tsconfig program, tests included.
+      - '@group(tests)'
       - 'tsconfig.json'
       - '/tsconfig.options.json'
       - '/pnpm-lock.yaml'
       - '/.oxlintrc.json'
+      - '/{.prototools,.gitignore,package.json}'
+      - '{.gitignore,package.json,bunfig.toml}'
     options:
       runFromWorkspaceRoot: false
