@@ -1,6 +1,6 @@
 # Canon file — sync-managed: edits happen in alxwlw/stack, not here.
 # Needs a GitHub App: secrets RENOVATE_APP_ID and RENOVATE_APP_PRIVATE_KEY. App permissions: Repository: Checks, Commit
-# statuses, Contents, Issues, Pull requests, Workflows — read and write; Administration, Dependabot alerts, Metadata — read;
+# statuses, Contents, Issues, Pull requests, Workflows — read and write; Administration, Metadata — read;
 # Organization: Members — read. There is no PAT fallback: without the App the run fails.
 # Optional: STACK_REGISTRY variable + STACK_REGISTRY_TOKEN secret for a private npm registry.
 name: renovate
