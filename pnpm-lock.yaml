@@ -184,17 +184,17 @@ settings:
 catalogs:
   dev:
     '@alxwlw/oxlint-config':
-      specifier: 1.22.1
-      version: 1.22.1
+      specifier: 1.23.0
+      version: 1.23.0
     '@alxwlw/stack':
-      specifier: 1.22.1
-      version: 1.22.1
+      specifier: 1.23.0
+      version: 1.23.0
     '@alxwlw/tsconfig':
-      specifier: 1.22.1
-      version: 1.22.1
+      specifier: 1.23.0
+      version: 1.23.0
     '@types/bun':
-      specifier: 1.4.5
-      version: 1.4.5
+      specifier: 1.5.0
+      version: 1.5.0
     oxfmt:
       specifier: 0.83.0
       version: 0.83.0
@@ -214,13 +214,13 @@ importers:
     devDependencies:
       '@alxwlw/oxlint-config':
         specifier: catalog:dev
-        version: 1.22.1(oxlint-tsgolint@7.1.2000)(oxlint@1.98.0(oxlint-tsgolint@7.1.2000))
+        version: 1.23.0(oxlint-tsgolint@7.1.2000)(oxlint@1.98.0(oxlint-tsgolint@7.1.2000))
       '@alxwlw/stack':
         specifier: catalog:dev
-        version: 1.22.1
+        version: 1.23.0
       '@alxwlw/tsconfig':
         specifier: catalog:dev
-        version: 1.22.1
+        version: 1.23.0
       oxfmt:
         specifier: catalog:dev
         version: 0.83.0
@@ -245,18 +245,18 @@ importers:
     devDependencies:
       '@alxwlw/tsconfig':
         specifier: catalog:dev
-        version: 1.22.1
+        version: 1.23.0
       '@types/bun':
         specifier: catalog:dev
-        version: 1.4.5
+        version: 1.5.0
       typescript:
         specifier: catalog:dev
         version: 7.1.2
 
 packages:
 
-  '@alxwlw/oxlint-config@1.22.1':
-    resolution: {integrity: sha512-Y37SU3T//nFQpDLq3NjWzD7AKDUCJnOXSdJQil1vDeFwnnWoe7PaEQCNvnLWaTK09T5KxwzMu3yF0Rx6aeJ0Qw==}
+  '@alxwlw/oxlint-config@1.23.0':
+    resolution: {integrity: sha512-H4kPNtWuZ82bexHtYmCYAjH3U0gkME4YYr8WBq9sZI6LPlXsNTDsrWRcIjLOAaRTvpL9zFMS1cVao3dhX+UjDw==}
     peerDependencies:
       oxlint: '>=1.74.0'
       oxlint-tsgolint: '>=0.25.0'
@@ -264,20 +264,20 @@ packages:
       oxlint-tsgolint:
         optional: true
 
-  '@alxwlw/repo-rules@1.22.1':
-    resolution: {integrity: sha512-yymTzceo1WfroTbH4pGp/sA2+7foPLjWh1cOVqxs5kakWDBUwf3Eace37vRTANvOiFqWcGyS3uKqDA1qcvX4ZA==}
+  '@alxwlw/repo-rules@1.23.0':
+    resolution: {integrity: sha512-dbTzSd5v+v5mCo0ZWQXWj3od+5k0y1JFbv4BnniBnwxyQLlYjpbRT+QMhkE5DzklIOoWd7xsBppqKeE7qkJsOg==}
     engines: {node: '>=20'}
     hasBin: true
 
-  '@alxwlw/stack-engine@1.22.1':
-    resolution: {integrity: sha512-UUWh0+7qpyM+KRHp9v6yFbDAh073PWVngcycKjOzS+RRupyOzLhyGrftv+re9IOQjkR5RtzMxi/shcJ3yhcG2A==}
+  '@alxwlw/stack-engine@1.23.0':
+    resolution: {integrity: sha512-MgHO2K+nPgJnQVFKJSnBBZRZ6Y6ZimDwM18buvenzOSK6UGQQ0V5IfHaqNJ2N8OC7t/vF5+g3N9jXDYmenliMQ==}
 
-  '@alxwlw/stack@1.22.1':
-    resolution: {integrity: sha512-LmxwIFbOPP82m6YrmDnhUW3N9UNNsEVMr9eMisqQLQNVSVvfOvb0fffoozNnUIH3jG9V5nwK9pKy4UcEUlKpcg==}
+  '@alxwlw/stack@1.23.0':
+    resolution: {integrity: sha512-05ovVWrHLSzvVs2Ve1QkvEausHiFjOL1XHKCKp05hEiNKtwjM1uq9AtvBALrETDFRQdnjmDuwGoag4FrM2CwhA==}
     hasBin: true
 
-  '@alxwlw/tsconfig@1.22.1':
-    resolution: {integrity: sha512-dvLwryY31pwMIG5JDBYmHJery1gV7hpFS82toV4Z5EwyAF7aF+s7LTnPiNrFlJDDsB2ya8dYCv5E8MBNDTPXIg==}
+  '@alxwlw/tsconfig@1.23.0':
+    resolution: {integrity: sha512-uSdksW2yLZcNLTH2bOrtiNc7TTw4Jc1uQGAML3TnkdeVWphSnKAUXj1iUJ5ydRO1S+vwra1K/I91SUc2hVXVtQ==}
 
   '@microsoft/tsdoc-config@0.18.3':
     resolution: {integrity: sha512-0I0rGXo1eJziw3EEErkDS9p/0RzBcyOiV+zbSDqOZTeURmhtut+WIvpih0LM5g+ZpZ9SyFxDfkhAcl/r8e2zGw==}
@@ -590,8 +590,8 @@ packages:
     resolution: {integrity: sha512-tlqY9xq5ukxTUZBmoOp+m61cqwQD5pHJtFY3Mn8CA8ps6yghLH/Hw8UPdqg4OLmFW3IFlcXnQNmo/dh8HzXYIQ==}
     engines: {node: '>=18'}
 
-  '@types/bun@1.4.5':
-    resolution: {integrity: sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q==}
+  '@types/bun@1.5.0':
+    resolution: {integrity: sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ==}
 
   '@types/debug@4.1.13':
     resolution: {integrity: sha512-KSVgmQmzMwPlmtljOomayoR89W4FynCAi3E8PPs7vmDVPe84hT+vGPKkJfThkmXs0x0jAaa9U8uW8bbfyS2fWw==}
@@ -752,8 +752,8 @@ packages:
     resolution: {integrity: sha512-ZMANVnAixE6AWWnPzlW2KpUrxhm9woycYvPOo67jWHyFowASTEd9s+QN1EIMsSDtwhIxN4sWE1jotpuDUIgyIw==}
     engines: {node: '>=6.14.2'}
 
-  bun-types@1.4.5:
-    resolution: {integrity: sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg==}
+  bun-types@1.5.0:
+    resolution: {integrity: sha512-HRxf3tNMrtEtkN0nxmBQYyMGxXufB67mFDxuDqxjvBsPsl7w1sdegPZbB7m8I57YhK+wMCNQt3yaKI4NFATr6w==}
 
   ccxt@4.5.98:
     resolution: {integrity: sha512-6XUgQBRw9bfN65OBdrNTQRFhcVIEFPwU3cAyazbSEIFjkrsWkmrkAevEuPeTdiXVxihatbkzVpp214uyeAqM8g==}
@@ -1161,7 +1161,7 @@ packages:
 
 snapshots:
 
-  '@alxwlw/oxlint-config@1.22.1(oxlint-tsgolint@7.1.2000)(oxlint@1.98.0(oxlint-tsgolint@7.1.2000))':
+  '@alxwlw/oxlint-config@1.23.0(oxlint-tsgolint@7.1.2000)(oxlint@1.98.0(oxlint-tsgolint@7.1.2000))':
     dependencies:
       '@microsoft/tsdoc': 0.17.1
       '@microsoft/tsdoc-config': 0.18.3
@@ -1169,11 +1169,11 @@ snapshots:
     optionalDependencies:
       oxlint-tsgolint: 7.1.2000
 
-  '@alxwlw/repo-rules@1.22.1': {}
+  '@alxwlw/repo-rules@1.23.0': {}
 
-  '@alxwlw/stack-engine@1.22.1':
+  '@alxwlw/stack-engine@1.23.0':
     dependencies:
-      '@alxwlw/repo-rules': 1.22.1
+      '@alxwlw/repo-rules': 1.23.0
       json5: 2.2.3
       jsonc-parser: 3.3.1
       markdownlint-cli2: 0.25.0
@@ -1181,14 +1181,14 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@alxwlw/stack@1.22.1':
+  '@alxwlw/stack@1.23.0':
     dependencies:
-      '@alxwlw/repo-rules': 1.22.1
-      '@alxwlw/stack-engine': 1.22.1
+      '@alxwlw/repo-rules': 1.23.0
+      '@alxwlw/stack-engine': 1.23.0
     transitivePeerDependencies:
       - supports-color
 
-  '@alxwlw/tsconfig@1.22.1': {}
+  '@alxwlw/tsconfig@1.23.0': {}
 
   '@microsoft/tsdoc-config@0.18.3':
     dependencies:
@@ -1358,9 +1358,9 @@ snapshots:
 
   '@sindresorhus/merge-streams@4.0.0': {}
 
-  '@types/bun@1.4.5':
+  '@types/bun@1.5.0':
     dependencies:
-      bun-types: 1.4.5
+      bun-types: 1.5.0
 
   '@types/debug@4.1.13':
     dependencies:
@@ -1459,7 +1459,7 @@ snapshots:
       node-gyp-build: 4.8.4
     optional: true
 
-  bun-types@1.4.5:
+  bun-types@1.5.0:
     dependencies:
       '@types/node': 26.6.6
       undici-types: 8.13.0
