@@ -10,4 +10,4 @@ docker-compose.yml
 .env
 .env.example
 data
-state.json
+state.json*

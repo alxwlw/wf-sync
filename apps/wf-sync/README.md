@@ -30,7 +30,7 @@ cp config.example.yaml config.yaml
 # .env: WF_PASSWORD, its argon2id hash WF_AUTH_PASSWORD_HASH, WF_SECRET_KEY (commands are in the file)
 # config.yaml: keep the connectors you use, fill in wallet addresses
 docker compose run --rm wf-sync check     # Wealthfolio login + every connector
-docker compose run --rm wf-sync dry-run   # what would be written, nothing is written
+docker compose run --rm wf-sync dry-run   # what would be written, nothing goes to Wealthfolio
 docker compose up -d                      # Wealthfolio + a sync every interval_minutes
 ```
 
@@ -106,11 +106,23 @@ Restrict keys to the server's IP wherever the exchange allows it.
 ## The state file
 
 `state_file` holds what wf-sync remembers between runs. A version that changes its layout converts the file
-on its first save and keeps the old one beside it under the same name plus `.v1` (`state.json.v1`). The copy
-comes from the first conversion; a later one does not refresh it. To go back to an older image, stop the
-container and copy `state.json.v1` over `state.json` first. This step is mandatory: older images do not refuse
-a version 2 file, they just find no books in it. From this version on, a file written by a newer version is
-refused: wf-sync does not start.
+on its first save and keeps the old one beside it under the same name plus `.v1` (`state.json.v1`). The first
+save can also come from `check` or `dry-run`, because the Monobank connector notes the time of each request
+in this file. The copy comes from the first conversion; a later one does not refresh it. From this version on,
+a file written by a newer version is refused: wf-sync does not start.
+
+To go back to an older image:
+
+1. Stop the wf-sync container.
+2. In Wealthfolio, delete the records with the note `Balance adjustment (wf-sync)` that the newer version
+   added; keep all other records. The file time of `state.json.v1` is the time of the conversion. Each record
+   is dated at the run that added it, so look from a minute before that time: the converting run dates its
+   records just before it saves the file. The older version does not know these records and would add the
+   same differences a second time.
+3. Copy `state.json.v1` over `state.json`. This step is mandatory: older images do not refuse the converted
+   file, they just find no saved balances in it.
+4. Start the older image.
+5. After its first run, compare the balances in Wealthfolio with your bank or exchange.
 
 ## How a run works
 
@@ -132,8 +144,8 @@ refused: wf-sync does not start.
    Whatever then differs from the source's balance, your own changes and deletions included, becomes an
    adjustment flagged _needs review_. Two cases differ for an operation whose record you deleted. After a
    lost `state.json` it is written again if the source still returns it. With `state.json` kept, if the
-   source returns it after wf-sync forgot its id (the 120 days), it is written again together with an
-   adjustment of the opposite amount: if Wealthfolio is then off the source by that amount, delete that
+   source returns it after wf-sync forgot its id (the 120 days), it is written again, usually together with
+   an adjustment of the opposite amount: if Wealthfolio is then off the source by that amount, delete that
    adjustment.
 
 ### Prices
@@ -250,6 +262,8 @@ Monobank, DefiLlama, Wealthfolio). The engine was also checked against a locally
 src/
   cli.ts            run / daemon / dry-run / check
   engine.ts         one sync pass
+  book.ts           what to write and what the balance becomes
+  state.ts          the state file
   wealthfolio.ts    Wealthfolio REST client
   pricing.ts        prices: stablecoins → the source's own → DefiLlama → exchange tickers
   connectors/       binance/okx/kraken/whitebit (ccxt), zerion, tron, bitcoin, monobank, manual
