@@ -56,6 +56,8 @@ export class MemoryWealthfolio implements Wealthfolio {
 	spendingFails = false;
 	/** Set → ensureBaseCurrency fails. */
 	settingsFail = false;
+	/** A method named here is recorded in `calls` and then fails. */
+	readonly failing = new Set<'lastQuotes' | 'setQuoteMode' | 'putQuote' | 'refreshQuotes'>();
 
 	private made = 0;
 	/** Account key → currency of its operations that name none. */
@@ -71,6 +73,10 @@ export class MemoryWealthfolio implements Wealthfolio {
 	/** The next addEntries stores its batch and then fails, as if the answer was lost. */
 	loseAnswerOnce(): void {
 		this.loseNextAnswer = true;
+	}
+
+	private refuse(method: 'lastQuotes' | 'setQuoteMode' | 'putQuote' | 'refreshQuotes'): void {
+		if (this.failing.has(method)) throw new Error(`${method} failed`);
 	}
 
 	async login(): Promise<void> {
@@ -162,12 +168,14 @@ export class MemoryWealthfolio implements Wealthfolio {
 
 	async setQuoteMode(assetId: string, mode: QuoteMode): Promise<void> {
 		this.calls.push('setQuoteMode');
+		this.refuse('setQuoteMode');
 		const coin = this.coins.find((c) => c.id === assetId);
 		if (coin) coin.mode = mode;
 	}
 
 	async lastQuotes(assetIds: string[]): Promise<Map<string, Date>> {
 		this.calls.push('lastQuotes');
+		this.refuse('lastQuotes');
 		const quotes = new Map<string, Date>();
 		for (const id of assetIds) {
 			const at = this.quotes.get(id);
@@ -178,11 +186,13 @@ export class MemoryWealthfolio implements Wealthfolio {
 
 	async putQuote(assetId: string, usd: number, at: Date): Promise<void> {
 		this.calls.push('putQuote');
+		this.refuse('putQuote');
 		this.prices.push({ assetId, usd, at: structuredClone(at) });
 	}
 
 	async refreshQuotes(assetIds: string[]): Promise<void> {
 		this.calls.push('refreshQuotes');
+		this.refuse('refreshQuotes');
 		this.refreshed.push([...assetIds]);
 	}
 
