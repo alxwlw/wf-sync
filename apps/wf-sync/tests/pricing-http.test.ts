@@ -88,6 +88,8 @@ describe('prices from the network', () => {
 					'EEE/USDT': { last: 0, close: 4 },
 					'FFF/USDT': { last: -1 },
 					'GGG/USDT': { last: Number.POSITIVE_INFINITY },
+					'HHH/USDT': { bid: 0, ask: 4 },
+					'III/USDT': { bid: 2, ask: 0 },
 				},
 			},
 		});
@@ -98,6 +100,30 @@ describe('prices from the network', () => {
 				['CCC/USDT', 3],
 			]),
 		);
+	});
+
+	test("an exchange is asked under ccxt's rate limit, for half a minute at most", async () => {
+		const settings: unknown[] = [];
+		spyOn(ccxt.binance.prototype, 'fetchTickers').mockImplementation(async function (
+			this: Exchange,
+		) {
+			settings.push([this.enableRateLimit, this.timeout]);
+			return {};
+		});
+		await market({}).prices.tickers('binance');
+		expect(settings).toEqual([[true, 30_000]]);
+	});
+
+	test('coins are asked of DefiLlama unless WF_SYNC_LLAMA_URL says otherwise', async () => {
+		const urls: string[] = [];
+		const got = market({});
+		delete process.env.WF_SYNC_LLAMA_URL;
+		spyOn(globalThis, 'fetch').mockImplementation((async (url: unknown) => {
+			urls.push(String(url));
+			return Response.json({ coins: {} });
+		}) as unknown as typeof fetch);
+		await got.prices.coins(['coingecko:a']);
+		expect(urls).toEqual(['https://coins.llama.fi/prices/current/coingecko:a?searchWidth=6h']);
 	});
 
 	// The second half is a rule of `priceAll`: the adapter remembers nothing.
@@ -159,6 +185,14 @@ describe('prices from the network', () => {
 		expect([...coins.keys()]).toEqual(['coingecko:a', 'coingecko:b']);
 		expect(coins.get('coingecko:a')).toEqual({ usd: 5, confidence: 0.5 });
 		expect(coins.get('coingecko:b')?.usd).toBe(0);
+	});
+
+	test('a full batch is one request', async () => {
+		const got = market({});
+		await got.prices.coins(Array.from({ length: 80 }, (_, i) => `coingecko:c${i}`));
+		expect(got.requests).toHaveLength(1);
+		// A request for an empty chunk goes to the root, which the server refuses without listing it.
+		expect(got.warnings).toEqual([]);
 	});
 
 	test('ids go 80 at a time, and a failed batch leaves the others', async () => {
