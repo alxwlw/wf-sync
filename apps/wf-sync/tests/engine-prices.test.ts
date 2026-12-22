@@ -314,10 +314,12 @@ describe('prices in a pass', () => {
 		state.assets.WBT!.createdAt = 0;
 		wf.failing.add('setQuoteMode');
 
-		await pass();
+		await audit();
 
 		expect(state.assets.WBT!.mode).toBe('MARKET');
 		expect(warnings).toEqual(['WBT: could not switch to MANUAL: setQuoteMode failed']);
+		// Nothing was switched, so nothing is saved.
+		expect(existsSync(config.stateFile)).toBe(false);
 
 		wf.failing.clear();
 		await pass();
