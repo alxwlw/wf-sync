@@ -61,14 +61,16 @@ export function settle(
 	}
 
 	// Reconcile against the source's own balance figure.
+	let nextAdjustment = book?.nextAdjustment ?? 1;
 	const last = txns.at(-1);
 	const target = last?.balanceAfter ?? (txns.length === 0 ? source.currentBalance : undefined);
 	if (target !== undefined) {
 		const drift = sub(target, balance);
 		if (cmp(abs(drift), '0.005') > 0) {
-			// Deterministic id: recomputing the same drift after a crash dedupes instead of doubling.
-			const id = `adj-${last?.id ?? 'balance'}-${target}`;
-			entries.push({ kind: 'adjustment', id, time: now, amount: drift });
+			// The number moves with the book, which is kept only after a successful write. A retry after
+			// a failed pass gets the same id, so Wealthfolio refuses an adjustment it already has.
+			entries.push({ kind: 'adjustment', id: `adj-${nextAdjustment}`, time: now, amount: drift });
+			nextAdjustment++;
 			balance = target;
 		}
 	}
@@ -82,7 +84,7 @@ export function settle(
 			ids: Object.fromEntries(
 				Object.entries(ids).filter(([, ts]) => now.getTime() - ts * 1000 <= KEEP_IDS_DAYS * DAY_MS),
 			),
-			nextAdjustment: book?.nextAdjustment ?? 1,
+			nextAdjustment,
 		},
 		entries,
 	};

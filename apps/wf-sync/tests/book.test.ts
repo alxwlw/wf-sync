@@ -39,6 +39,7 @@ describe('settle', () => {
 			'b',
 		]);
 		expect(book.balance).toBe('800');
+		expect(book.nextAdjustment).toBe(1);
 	});
 
 	test('opening balance from the current balance', () => {
@@ -86,21 +87,20 @@ describe('settle', () => {
 	});
 
 	test('a known operation is not booked again', () => {
-		const { book, records } = pass(booked('900', { a: SEC }), {
+		const before = { ...booked('900', { a: SEC }), nextAdjustment: 7 };
+		const { book, records } = pass(before, {
 			transactions: [op('a', '10:00:00', '-100', '900'), op('b', '11:00:00', '-300', '600')],
 		});
 		expect(records).toEqual(['b']);
 		expect(book.balance).toBe('600');
+		expect(book.nextAdjustment).toBe(7);
 	});
 
 	test('less money than booked', () => {
 		const { book, records } = pass(booked('1000', { a: SEC }), {
 			transactions: [op('e', '14:00:00', '0.00', '950')],
 		});
-		expect(records).toEqual([
-			'e',
-			{ kind: 'adjustment', id: 'adj-e-950', time: NOW, amount: '-50' },
-		]);
+		expect(records).toEqual(['e', { kind: 'adjustment', id: 'adj-1', time: NOW, amount: '-50' }]);
 		expect(book.balance).toBe('950');
 	});
 
@@ -108,18 +108,13 @@ describe('settle', () => {
 		const { book, records } = pass(booked('1000', { a: SEC }), {
 			transactions: [op('e', '14:00:00', '0.00', '1050')],
 		});
-		expect(records).toEqual([
-			'e',
-			{ kind: 'adjustment', id: 'adj-e-1050', time: NOW, amount: '50' },
-		]);
+		expect(records).toEqual(['e', { kind: 'adjustment', id: 'adj-1', time: NOW, amount: '50' }]);
 		expect(book.balance).toBe('1050');
 	});
 
 	test('an empty window is checked against the current balance', () => {
 		const { book, records } = pass(booked('100'), { transactions: [], currentBalance: '50' });
-		expect(records).toEqual([
-			{ kind: 'adjustment', id: 'adj-balance-50', time: NOW, amount: '-50' },
-		]);
+		expect(records).toEqual([{ kind: 'adjustment', id: 'adj-1', time: NOW, amount: '-50' }]);
 		expect(book.balance).toBe('50');
 	});
 
@@ -135,7 +130,7 @@ describe('settle', () => {
 		});
 		expect(over.records).toEqual([
 			'e',
-			{ kind: 'adjustment', id: 'adj-e-100.006', time: NOW, amount: '0.006' },
+			{ kind: 'adjustment', id: 'adj-1', time: NOW, amount: '0.006' },
 		]);
 		expect(over.book.balance).toBe('100.006');
 	});
@@ -181,5 +176,28 @@ describe('settle', () => {
 		const result = settle(book, { transactions }, NOW);
 		expect(result.book.balance).toBe('950');
 		expect({ book, transactions }).toEqual(before);
+	});
+
+	test('every adjustment gets its own number', () => {
+		let book = booked('100');
+		const ids: string[] = [];
+		for (const currentBalance of ['50', '100', '50']) {
+			const result = settle(book, { transactions: [], currentBalance }, NOW);
+			for (const e of result.entries) if (e.kind !== 'operation') ids.push(e.id);
+			book = result.book;
+		}
+		expect(ids).toEqual(['adj-1', 'adj-2', 'adj-3']);
+		expect(book.nextAdjustment).toBe(4);
+	});
+
+	test('a retry from the same book gets the same number', () => {
+		const book = booked('100');
+		const first = pass(book, { transactions: [], currentBalance: '50' });
+		const retry = pass(book, { transactions: [op('e', '14:00:00', '0', '70')] });
+		expect(first.records).toEqual([{ kind: 'adjustment', id: 'adj-1', time: NOW, amount: '-50' }]);
+		expect(retry.records).toEqual([
+			'e',
+			{ kind: 'adjustment', id: 'adj-1', time: NOW, amount: '-30' },
+		]);
 	});
 });

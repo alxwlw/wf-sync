@@ -421,4 +421,63 @@ describe('engine', () => {
 			expect(card.book().balance).toBe('900');
 		});
 	});
+
+	describe('the balance in Wealthfolio', () => {
+		const PLUS = ['CREDIT', 'DEPOSIT', 'TRANSFER_IN'];
+		const records = (key: string) =>
+			wf.db.activities.filter((x) => x.idempotencyKey.startsWith(`wfsync:${key}:`));
+		const ids = (key: string) => records(key).map((x) => x.sourceRecordId);
+		/** What the account holds in Wealthfolio: the records of wf-sync, added up. */
+		const cash = (key: string) =>
+			records(key).reduce(
+				(sum, x) => sum + (PLUS.includes(x.activityType) ? 1 : -1) * Number(x.amount),
+				0,
+			);
+		/** One account with its own state file; each pass reads it anew, as after a restart. */
+		const account = (key: string) => {
+			const cfg = { ...config, stateFile: join(dir, `${key}.json`) };
+			const connector = new StaticConnector(key, 'x', undefined, {}, ctx());
+			return (source: Pick<AccountData, 'transactions' | 'currentBalance'>) => {
+				connector.accounts = [{ key, name: key, currency: 'UAH', accountType: 'CASH', ...source }];
+				return new SyncEngine(cfg, new State(cfg.stateFile), client, log).run([connector]);
+			};
+		};
+		const op = (
+			id: string,
+			hour: number,
+			amount: string,
+			balanceAfter: string,
+		): CashTransaction => ({
+			id,
+			time: new Date(Date.UTC(2026, 9, 1, hour)),
+			amount,
+			currency: 'UAH',
+			balanceAfter,
+		});
+
+		test('follows the source when a balance comes back to an earlier value', async () => {
+			const pass = account('back');
+			for (const currentBalance of ['100', '50', '100', '50']) {
+				const summary = await pass({ transactions: [], currentBalance });
+				expect(summary.failed).toEqual([]);
+			}
+
+			expect(cash('back')).toBe(50);
+			expect(ids('back')).toEqual(['opening', 'adj-1', 'adj-2', 'adj-3']);
+		});
+
+		test('a lost answer does not adjust twice', async () => {
+			const pass = account('lost');
+			const b = op('b', 11, '0', '850');
+			await pass({ transactions: [op('a', 10, '-100', '900')] });
+			wf.loseAnswerOnce();
+			const failed = await pass({ transactions: [b] });
+			expect(failed.failed.map((f) => f.id)).toEqual(['lost']);
+			const retried = await pass({ transactions: [b, op('c', 12, '-20', '830')] });
+			expect(retried.failed).toEqual([]);
+
+			expect(cash('lost')).toBe(830);
+			expect(ids('lost').sort()).toEqual(['a', 'adj-1', 'b', 'c', 'opening']);
+		});
+	});
 });

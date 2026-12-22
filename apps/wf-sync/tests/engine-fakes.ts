@@ -23,6 +23,7 @@ export function fakeWealthfolio() {
 	/** Set → the next bulk write holding a key with this prefix fails. */
 	let failNextBulk: string | undefined;
 	let failSpending = false;
+	let loseNextAnswer = false;
 	const server = mockServer(async (req, url) => {
 		const p = url.pathname.replace('/api/v1', '');
 		if (p === '/auth/status') return json({ requiresPassword: true });
@@ -66,6 +67,10 @@ export function fakeWealthfolio() {
 				}
 			}
 			db.activities.push(...creates);
+			if (loseNextAnswer) {
+				loseNextAnswer = false;
+				return json({ code: 504, message: 'Gateway timeout' }, 504);
+			}
 			return json({ created: creates, updated: [], deleted: [], errors: [] });
 		}
 		if (p === '/activities/search') {
@@ -96,6 +101,8 @@ export function fakeWealthfolio() {
 		db,
 		failBulkOnce: (accountKey?: string) =>
 			(failNextBulk = accountKey === undefined ? 'wfsync:' : `wfsync:${accountKey}:`),
+		/** The next bulk write is stored, but its answer never arrives. */
+		loseAnswerOnce: () => (loseNextAnswer = true),
 		failSpending: (fail: boolean) => (failSpending = fail),
 	};
 }
