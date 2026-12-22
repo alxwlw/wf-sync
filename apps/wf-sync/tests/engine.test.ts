@@ -23,9 +23,9 @@ import {
 	CategorizingConnector,
 	enginePrices,
 	makeConfig,
-	NOW,
 	StaticConnector,
 } from './engine-fakes.ts';
+import { NOW } from './fake-world.ts';
 import { ctx } from './helpers.ts';
 import { MemoryWealthfolio } from './memory-wealthfolio.ts';
 
