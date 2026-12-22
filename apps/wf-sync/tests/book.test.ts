@@ -81,9 +81,11 @@ describe('settle', () => {
 	});
 
 	test('nothing known about the balance', () => {
-		const { book, records } = pass(undefined, { transactions: [] });
-		expect(records).toEqual([]);
-		expect(book.balance).toBe('0');
+		for (const source of [{ transactions: [] }, {}]) {
+			const { book, records } = pass(undefined, source);
+			expect(records).toEqual([]);
+			expect(book.balance).toBe('0');
+		}
 	});
 
 	test('a known operation is not booked again', () => {

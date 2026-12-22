@@ -2,7 +2,16 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	describe,
+	expect,
+	setSystemTime,
+	spyOn,
+	test,
+} from 'bun:test';
 
 import { Connector } from '../src/connectors/base.ts';
 import { SyncEngine } from '../src/engine.ts';
@@ -457,11 +466,19 @@ describe('engine', () => {
 
 		test('follows the source when a balance comes back to an earlier value', async () => {
 			const pass = account('back');
+			const warn = spyOn(log, 'warn');
 			for (const currentBalance of ['100', '50', '100', '50']) {
 				const summary = await pass({ transactions: [], currentBalance });
 				expect(summary.failed).toEqual([]);
 			}
 
+			// Every adjustment is announced, the opening balance is not.
+			expect(warn.mock.calls).toEqual(
+				['-50', '50', '-50'].map((drift) => [
+					`back: balance drift ${drift} UAH, adding an adjustment for review`,
+				]),
+			);
+			warn.mockRestore();
 			expect(cash('back')).toBe(50);
 			expect(ids('back')).toEqual(['opening', 'adj-1', 'adj-2', 'adj-3']);
 		});

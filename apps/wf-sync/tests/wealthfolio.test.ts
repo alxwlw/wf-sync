@@ -91,7 +91,13 @@ describe('toActivity', () => {
 		expect(record.sourceGroupId).toBeUndefined();
 	});
 
+	test('an operation of zero is a withdrawal', () => {
+		expect(convert(operation('0.00')).activityType).toBe('WITHDRAWAL');
+	});
+
 	test('an operation without description and metadata has no notes and metadata', () => {
+		expect(convert(operation('5', { description: '' })).notes).toBeUndefined();
+
 		const record = convert(operation('5'));
 		expect(record.notes).toBeUndefined();
 		expect(record.metadata).toBeUndefined();
