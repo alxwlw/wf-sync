@@ -8,6 +8,7 @@ import { Connector } from '../src/connectors/base.ts';
 import { SyncEngine } from '../src/engine.ts';
 import { createLogger } from '../src/log.ts';
 import { type AccountData, type CashTransaction, HoldingsSnapshot } from '../src/models.ts';
+import { FIRST_QUOTE_WAIT_MS } from '../src/pricing.ts';
 import type { HoldingsAccount, TransactionsAccount } from '../src/sdk.ts';
 import { State } from '../src/state.ts';
 import {
@@ -405,7 +406,7 @@ describe('engine', () => {
 		expect(wf.calls).toEqual([]);
 	});
 
-	test('a long pass: a quote carries the start of the pass, a new asset the moment it was created', async () => {
+	test('a long pass: a quote carries the start of the pass, assets and operations their own moment', async () => {
 		const slow = new FakeWorld();
 		const store = new MemoryWealthfolio();
 		const cfg = {
@@ -427,10 +428,29 @@ describe('engine', () => {
 				currency: 'USD',
 				accountType: 'CRYPTOCURRENCY',
 				holdings: Object.assign(new HoldingsSnapshot(), {
-					positions: [{ symbol: 'SLOW', quantity: '3', priceUsd: 7 }],
+					positions: [
+						{ symbol: 'SLOW', quantity: '3', priceUsd: 7 },
+						{ symbol: 'HELD', quantity: '4', priceUsd: 11 },
+					],
 				}),
 			},
+			{
+				key: 'slow-card',
+				name: 'Slow card',
+				currency: 'UAH',
+				accountType: 'CASH',
+				transactions: [
+					{
+						id: 'slow-op',
+						time: new Date('2028-01-14T09:00:00Z'),
+						amount: '-9',
+						currency: 'UAH',
+						balanceAfter: '91',
+					},
+				],
+			},
 		];
+		store.coins.push({ id: 'held', symbol: 'HELD', mode: 'MARKET' });
 		const state = new State(cfg.stateFile);
 
 		const summary = await new SyncEngine(cfg, state, store, enginePrices(), slow, log).run([
@@ -438,8 +458,33 @@ describe('engine', () => {
 		]);
 
 		expect(summary.failed).toEqual([]);
-		expect(store.prices).toEqual([{ assetId: store.coins[0]!.id, usd: 7, at: NOW }]);
-		expect(state.assets.SLOW!.createdAt).toBe(NOW.getTime() + 42 * 60_000);
+		const made = store.coins.find((c) => c.symbol === 'SLOW')!;
+		expect(store.prices).toEqual([{ assetId: made.id, usd: 7, at: NOW }]);
+		const later = NOW.getTime() + 42 * 60_000;
+		expect(state.assets.SLOW!.createdAt).toBe(later);
+		expect(state.assets.HELD).toEqual({ id: 'held', mode: 'MARKET', createdAt: later });
+		expect(state.books['slow-card']!.ids['slow-op']).toBe(later / 1000);
+	});
+
+	test('an asset is due by the clock of the audit, not by the start of the pass', async () => {
+		const slow = new FakeWorld();
+		const store = new MemoryWealthfolio();
+		store.login = async () => {
+			slow.time = new Date(slow.time.getTime() + 42 * 60_000);
+		};
+		store.coins.push({ id: 'due', symbol: 'DUE', mode: 'MARKET' });
+		const state = new State(join(dir, 'due.json'));
+		// At the start of the pass it has waited exactly the term, which is not yet longer than it.
+		state.assets.DUE = {
+			id: 'due',
+			mode: 'MARKET',
+			createdAt: NOW.getTime() - FIRST_QUOTE_WAIT_MS,
+		};
+
+		await new SyncEngine(config, state, store, enginePrices(), slow, log).run([]);
+
+		expect(state.assets.DUE.mode).toBe('MANUAL');
+		expect(store.coins[0]!.mode).toBe('MANUAL');
 	});
 
 	describe('spending reports', () => {
