@@ -817,13 +817,13 @@ describe('monobank', () => {
 			const { connector } = limited(
 				(req, url) => {
 					seen.push(saved);
-					return answer(req, url);
+					return seen.length === 1 ? json({}, 429) : answer(req, url);
 				},
 				state,
 				() => (saved = state.lastCallAt),
 			);
 			await connector.fetch();
-			expect(seen).toEqual([NOW.getTime(), NOW.getTime() + 61_000]);
+			expect(seen).toEqual([0, 1, 2].map((i) => NOW.getTime() + i * 61_000));
 		});
 
 		test('a 429 is asked again after the interval', async () => {
