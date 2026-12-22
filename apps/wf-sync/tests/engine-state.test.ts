@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -38,6 +38,7 @@ describe('state commits', () => {
 		wf.stop();
 		llama.stop();
 		delete process.env.WF_SYNC_LLAMA_URL;
+		rmSync(dir, { recursive: true, force: true });
 	});
 
 	const own = (name: string) => {

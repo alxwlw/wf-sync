@@ -10,7 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 
 import { State } from '../src/state.ts';
 
@@ -48,6 +48,8 @@ const migratedBooks = {
 };
 
 describe('state file', () => {
+	afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
 	test("a version 1 file moves the engine's keys out of the connector", () => {
 		const state = new State(stateFile(JSON.stringify(v1)));
 

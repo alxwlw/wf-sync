@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -20,6 +20,7 @@ import {
 } from './engine-fakes.ts';
 import { ctx } from './helpers.ts';
 
+/** The fixed operations here are from 2026: at `NOW` their ids are past the retention term. */
 const DAY = 86_400_000;
 const daysFromNow = (days: number) => new Date(NOW.getTime() + days * DAY);
 
@@ -41,6 +42,7 @@ describe('engine', () => {
 		wf.stop();
 		llama.stop();
 		delete process.env.WF_SYNC_LLAMA_URL;
+		rmSync(dir, { recursive: true, force: true });
 	});
 
 	test('holdings: stables → cash, dust dropped, one asset per symbol', async () => {

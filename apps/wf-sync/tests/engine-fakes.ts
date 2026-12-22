@@ -155,5 +155,5 @@ export function makeConfig(url: string, dir: string): Config {
 	};
 }
 
-/** Every operation below is from 2026, so each test also runs with ids past the retention term. */
+/** The clock the engine tests run at. */
 export const NOW = new Date('2028-01-15T12:00:00Z');
