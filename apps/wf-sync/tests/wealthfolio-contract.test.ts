@@ -141,6 +141,14 @@ describe.each([
 		expect(await wf.assets()).toEqual([btc, { id: eth.id, symbol: 'ETH', mode: 'MARKET' }]);
 	});
 
+	test('a changed quote mode is listed', async () => {
+		const btc = await wf.createAsset('btc', undefined, 'MARKET');
+		const eth = await wf.createAsset('eth', undefined, 'MARKET');
+		await wf.setQuoteMode(btc.id, 'MANUAL');
+
+		expect(await wf.assets()).toEqual([{ id: btc.id, symbol: 'BTC', mode: 'MANUAL' }, eth]);
+	});
+
 	test('held entries are signed and of the account only', async () => {
 		const { id } = await newAccount(card.key);
 		const other = await newAccount('bank:other');
@@ -172,6 +180,14 @@ describe.each([
 		await expect(wf.addEntries(other.id, card, batch)).rejects.toBeInstanceOf(AlreadyRecorded);
 		expect(await wf.heldEntries(id, card.key)).toEqual([{ id: 'a', amount: '-168' }]);
 		expect(await wf.heldEntries(other.id, card.key)).toEqual([]);
+	});
+
+	test('a batch that repeats an id is refused whole', async () => {
+		const { id } = await newAccount(card.key);
+		const batch = [operation('a', '-1'), operation('b', '-2'), operation('a', '-1')];
+
+		await expect(wf.addEntries(id, card, batch)).rejects.toBeInstanceOf(AlreadyRecorded);
+		expect(await wf.heldEntries(id, card.key)).toEqual([]);
 	});
 
 	test('an operation id taken by another account key is not a duplicate', async () => {

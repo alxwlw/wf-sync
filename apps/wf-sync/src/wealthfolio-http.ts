@@ -222,7 +222,8 @@ export class WealthfolioClient implements Wealthfolio {
 
 	/**
 	 * `idempotent: false` disables network retries: a timed-out POST may still have been
-	 * committed, and resending it would create duplicates.
+	 * committed, and resending it would create duplicates. A 401 is still sent again after a
+	 * login: a refused session writes nothing.
 	 */
 	private async call<T>(
 		method: string,
@@ -430,7 +431,7 @@ export class WealthfolioClient implements Wealthfolio {
 	}
 
 	// --- activities -----------------------------------------------------------------
-	/** Never retried: see call(). */
+	/** Not retried, except after a 401, which wrote nothing: see call(). */
 	async addEntries(accountId: string, account: AccountRef, entries: Entry[]): Promise<void> {
 		try {
 			const res = await this.call<unknown>(

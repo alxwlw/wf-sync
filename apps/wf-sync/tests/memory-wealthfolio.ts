@@ -122,8 +122,10 @@ export class MemoryWealthfolio implements Wealthfolio {
 			entry,
 		}));
 		// An id is taken per account key in the whole of Wealthfolio, not per account.
-		const taken = batch.find((b) =>
-			this.entries.some((e) => e.accountKey === b.accountKey && e.id === b.id),
+		const taken = batch.find((b, i) =>
+			[...this.entries, ...batch.slice(0, i)].some(
+				(e) => e.accountKey === b.accountKey && e.id === b.id,
+			),
 		);
 		if (taken)
 			throw new AlreadyRecorded(`${taken.accountKey}: ${taken.id} is already in Wealthfolio`);

@@ -27,11 +27,6 @@ export function fakeWealthfolio() {
 		latest: {} as Record<string, unknown>,
 	};
 	let n = 0;
-	/** Set → the next bulk write holding a key with this prefix fails. */
-	let failNextBulk: string | undefined;
-	let failSpending = false;
-	let failSettings = false;
-	let loseNextAnswer = false;
 	const server = mockServer(async (req, url) => {
 		const p = url.pathname.replace('/api/v1', '');
 		if (p === '/auth/status') return json({ requiresPassword: true });
@@ -48,12 +43,6 @@ export function fakeWealthfolio() {
 		if (req.headers.get('authorization') !== 'Bearer tok123')
 			return json({ error: 'unauthorized' }, 401);
 		const body = req.method === 'GET' ? undefined : await req.json().catch(() => undefined);
-		// A short retry-after: the client retries a 5xx, after a second or more without it.
-		if (p === '/settings' && failSettings)
-			return new Response('{"message":"database is locked"}', {
-				status: 500,
-				headers: { 'retry-after': '0.01' },
-			});
 		if (p === '/settings' && req.method === 'GET') return json(db.settings);
 		if (p === '/settings' && req.method === 'PUT') {
 			Object.assign(db.settings, body);
@@ -74,22 +63,15 @@ export function fakeWealthfolio() {
 		if (p === '/snapshots') return (db.snapshots.push(body), new Response(null, { status: 200 }));
 		if (p === '/activities/bulk') {
 			const creates = (body as any).creates as any[];
-			const fail = failNextBulk;
-			if (fail !== undefined && creates.some((c) => c.idempotencyKey.startsWith(fail))) {
-				failNextBulk = undefined;
-				return json({ code: 500, message: 'database is locked' }, 500);
-			}
+			const taken = new Set(db.activities.map((x) => x.idempotencyKey));
 			for (const c of creates) {
-				if (db.activities.some((x) => x.idempotencyKey === c.idempotencyKey)) {
+				if (taken.has(c.idempotencyKey)) {
 					// Same as the real server: the whole batch is rejected.
 					return json({ code: 400, message: 'Duplicate activity detected' }, 400);
 				}
+				taken.add(c.idempotencyKey);
 			}
 			db.activities.push(...creates);
-			if (loseNextAnswer) {
-				loseNextAnswer = false;
-				return json({ code: 504, message: 'Gateway timeout' }, 504);
-			}
 			return json({ created: creates, updated: [], deleted: [], errors: [] });
 		}
 		if (p === '/activities/search') {
@@ -100,7 +82,6 @@ export function fakeWealthfolio() {
 				meta: { totalRowCount: rows.length },
 			});
 		}
-		if (p.startsWith('/spending/') && failSpending) return json({ message: 'no such route' }, 404);
 		if (p === '/spending/settings' && req.method === 'GET') return json(db.spending);
 		if (p === '/spending/settings' && req.method === 'PUT') {
 			Object.assign(db.spending, body);
@@ -127,18 +108,14 @@ export function fakeWealthfolio() {
 		if (p === '/market-data/sync') return new Response(null, { status: 200 });
 		if (p.startsWith('/market-data/quotes/'))
 			return (db.quotes.push(body), new Response(null, { status: 204 }));
-		if (p.startsWith('/assets/pricing-mode/'))
-			return (db.modes.push({ id: p.split('/').pop(), ...(body as object) }), json({}));
+		if (p.startsWith('/assets/pricing-mode/')) {
+			const id = p.split('/').pop();
+			db.modes.push({ id, ...(body as object) });
+			const asset = db.assets.find((a) => a.id === id);
+			if (asset) Object.assign(asset, body);
+			return json({});
+		}
 		return json({ error: `unhandled ${req.method} ${p}` }, 404);
 	});
-	return {
-		...server,
-		db,
-		failBulkOnce: (accountKey?: string) =>
-			(failNextBulk = accountKey === undefined ? 'wfsync:' : `wfsync:${accountKey}:`),
-		/** The next bulk write is stored, but its answer never arrives. */
-		loseAnswerOnce: () => (loseNextAnswer = true),
-		failSpending: (fail: boolean) => (failSpending = fail),
-		failSettings: (fail: boolean) => (failSettings = fail),
-	};
+	return { ...server, db };
 }

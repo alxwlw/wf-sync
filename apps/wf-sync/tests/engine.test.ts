@@ -403,7 +403,7 @@ describe('engine', () => {
 			expect(enrol).toBeLessThan(firstImport);
 		});
 
-		test('rules are seeded as low-priority regex rules, after the import', async () => {
+		test('rules are seeded after the import', async () => {
 			const c = connector('cat2');
 			c.accounts = [card('cat2-card')];
 			wf.calls.length = 0;

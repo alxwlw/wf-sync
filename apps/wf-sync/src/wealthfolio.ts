@@ -63,7 +63,7 @@ export interface Wealthfolio {
 		cash: Record<string, Dec>,
 	): Promise<void>;
 
-	/** All of them or none. Never sent twice by itself. Throws AlreadyRecorded. */
+	/** All of them or none. Sent again only after a refused session, which wrote nothing. Throws AlreadyRecorded. */
 	addEntries(accountId: string, account: AccountRef, entries: Entry[]): Promise<void>;
 	/** What wf-sync wrote to the account before: all of it or an error. */
 	heldEntries(accountId: string, accountKey: string): Promise<HeldEntry[]>;
