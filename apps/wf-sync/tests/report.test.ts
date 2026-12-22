@@ -3,8 +3,8 @@ import { describe, expect, test } from 'bun:test';
 import { type ReportSource, spendingReport } from '../src/report.ts';
 import type { Money } from '../src/sdk.ts';
 import { toActivity } from '../src/wealthfolio.ts';
-import { storedActivity } from './engine-fakes.ts';
 import { tableCells } from './helpers.ts';
+import { storedActivity } from './wealthfolio-server.ts';
 
 const NOW = new Date('2026-03-15T12:00:00Z');
 const CATEGORIES = [

@@ -16,8 +16,9 @@ import { createLogger } from '../src/log.ts';
 import { spendingReport } from '../src/report.ts';
 import { State } from '../src/state.ts';
 import { WealthfolioClient } from '../src/wealthfolio.ts';
-import { fakeWealthfolio, makeConfig, NOW } from './engine-fakes.ts';
+import { makeConfig, NOW } from './engine-fakes.ts';
 import { ctx, json, mockServer, tableCells } from './helpers.ts';
+import { fakeWealthfolio } from './wealthfolio-server.ts';
 
 const card = (id: string, balance: number, digits: string): MonoAccount => ({
 	id,

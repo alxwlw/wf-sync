@@ -14,12 +14,12 @@ import { WealthfolioClient } from '../src/wealthfolio.ts';
 import {
 	CategorizingConnector,
 	fakeLlama,
-	fakeWealthfolio,
 	makeConfig,
 	NOW,
 	StaticConnector,
 } from './engine-fakes.ts';
 import { ctx } from './helpers.ts';
+import { fakeWealthfolio } from './wealthfolio-server.ts';
 
 describe('state commits', () => {
 	const wf = fakeWealthfolio();
