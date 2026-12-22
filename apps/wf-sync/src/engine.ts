@@ -116,7 +116,7 @@ export class SyncEngine {
 			}
 		}
 
-		// 2. value every holdings snapshot together (one DefiLlama batch)
+		// 2. value every holdings snapshot together (one `coins` call per pass)
 		const snapshots = fetched.flatMap((f) =>
 			f.accounts.flatMap((a) => (a.holdings ? [a.holdings] : [])),
 		);

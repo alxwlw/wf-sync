@@ -226,6 +226,15 @@ describe('what an account holds', () => {
 		expect(got.snapshots.map((s) => s.totalUsd)).toEqual([0, 10]);
 	});
 
+	test('a coin left out or left unpriced is named in upper case', async () => {
+		const got = await value([
+			snapshot([held('stXYZ'), held('stLOW', { quantity: '0.4', priceUsd: 2 })]),
+		]);
+		const [account] = got.snapshots;
+		expect(account!.unpriced).toEqual(['STXYZ']);
+		expect(account!.dust).toEqual([{ symbol: 'STLOW', quantity: '0.4', usd: 0.8 }]);
+	});
+
 	test('one coin in two spellings is one position', async () => {
 		const got = await value([
 			snapshot([held('eth', { priceUsd: 10 }), held('ETH', { quantity: '2', priceUsd: 10 })]),
