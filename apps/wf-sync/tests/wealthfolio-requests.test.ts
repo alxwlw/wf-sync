@@ -10,14 +10,13 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'bun:test';
 
 import { SyncEngine } from '../src/engine.ts';
-import { createLogger } from '../src/log.ts';
 import { HoldingsSnapshot } from '../src/models.ts';
 import { spendingReport } from '../src/report.ts';
 import { State } from '../src/state.ts';
 import { WealthfolioClient } from '../src/wealthfolio-http.ts';
 import { CategorizingConnector, makeConfig, StaticConnector } from './engine-fakes.ts';
 import { FakeWorld, NOW } from './fake-world.ts';
-import { ctx } from './helpers.ts';
+import { ctx, quietLog } from './helpers.ts';
 import { fakeWealthfolio, WEALTHFOLIO } from './wealthfolio-server.ts';
 import { TablePrices } from './table-prices.ts';
 
@@ -116,14 +115,14 @@ describe('requests to Wealthfolio', () => {
 		];
 
 		const world = new FakeWorld({ servers: { 'wealthfolio.test': wf } });
-		const client = new WealthfolioClient(WEALTHFOLIO, 'pw', world, createLogger('test'));
+		const client = new WealthfolioClient(WEALTHFOLIO, 'pw', world, quietLog);
 		const summary = await new SyncEngine(
 			config,
 			state,
 			client,
 			new TablePrices(),
 			world,
-			createLogger('test'),
+			quietLog,
 		).run([exchange, bank]);
 		expect(summary.failed).toEqual([]);
 		await spendingReport(client, 'Bills', NOW);

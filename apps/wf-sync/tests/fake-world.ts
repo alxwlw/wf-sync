@@ -70,7 +70,11 @@ export class FakeWorld implements World {
 		return new Date(this.time);
 	}
 
+	/** Called as a pause starts: where a case acts in the middle of one. */
+	beforeSleep?: (ms: number) => void;
+
 	async sleep(ms: number): Promise<void> {
+		this.beforeSleep?.(ms);
 		this.waits.push(ms);
 		this.time = new Date(this.time.getTime() + ms);
 	}

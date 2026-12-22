@@ -275,15 +275,17 @@ does not read it, except two names that belong to `original`: do not use `operat
 pnpm exec moon run wf-sync:lint wf-sync:format wf-sync:typecheck wf-sync:test
 ```
 
-Tests run every connector that calls an API against a mocked one (exchanges, Zerion, TronGrid, mempool.space,
-Monobank). The engine runs on a Wealthfolio kept in memory, the REST client on a fake server, and one shared
+Tests run on a world of tables (`tests/fake-world.ts`): its servers and exchanges are written in the test, and a
+pause only moves its clock. One file, `tests/world.test.ts`, opens a socket: for the real world and for the
+process. Every connector that calls an API runs against a mocked one (exchanges, Zerion, TronGrid,
+mempool.space, Monobank). The engine runs on a Wealthfolio kept in memory, the REST client on a fake server, and one shared
 set of tests holds the two to the same behaviour. The price rules run on a table (`tests/table-prices.ts`),
 the network source of prices on fake answers. The engine was also checked against a locally built
 Wealthfolio server.
 
 ```text
 src/
-  cli.ts            run / daemon / dry-run / check
+  cli.ts            the commands (run / daemon / dry-run / check / report) and `main`
   world.ts          the network, the clock, pauses and exchanges, as one interface
   world-real.ts     the real one; a test passes its own
   engine.ts         one sync pass

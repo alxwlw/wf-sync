@@ -3,14 +3,14 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { format } from 'node:util';
 
-import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 
-import { fakeWealthfolio } from './wealthfolio-server.ts';
-
-const CLI = join(import.meta.dir, '../src/cli.ts');
-const DEADLINE_MS = 20_000;
-setDefaultTimeout(DEADLINE_MS + 10_000);
+import { type Host, main } from '../src/cli.ts';
+import { type FakeServer, fakeServer, FakeWorld, NOW } from './fake-world.ts';
+import { json } from './helpers.ts';
+import { fakeWealthfolio, WEALTHFOLIO } from './wealthfolio-server.ts';
 
 interface Outcome {
 	code: number;
@@ -33,14 +33,21 @@ async function cli(
 		wf?: ReturnType<typeof fakeWealthfolio>;
 		/** The process is asked to stop once a line contains this. */
 		stopAt?: string;
+		/** Servers of the world beside Wealthfolio, by host. */
+		servers?: Record<string, FakeServer>;
+		/** Before the command: the case gets the world, and the way to ask for a stop. */
+		setup?: (world: FakeWorld, stop: () => void) => void;
+		/** After the command, while <dir> is still there. */
+		inspect?: (run: { dir: string; printed: string; listened: boolean }) => Promise<void> | void;
 	} = {},
 ): Promise<Outcome> {
 	const wf = options.wf ?? wealthfolio();
 	const dir = mkdtempSync(join(tmpdir(), 'wfsync-cli-'));
 	const inDir = (text: string) => text.replaceAll('<dir>', dir);
-	// The process is a real one, so it reaches the fake through a socket.
-	const server = Bun.serve({ port: 0, fetch: (req) => wf.answer(req) });
-	const address = `http://localhost:${server.port}`;
+	const address = WEALTHFOLIO;
+	const world = new FakeWorld({
+		servers: { [new URL(address).host]: wf, ...options.servers },
+	});
 	try {
 		if (options.config !== undefined) {
 			await Bun.write(
@@ -48,45 +55,40 @@ async function cli(
 				options.config.replaceAll('<wealthfolio>', address),
 			);
 		}
-		const env: Record<string, string> = {
-			PATH: process.env.PATH ?? '',
-			HOME: process.env.HOME ?? '',
-			WF_SYNC_CONFIG: join(dir, 'config.yaml'),
-		};
+		const env: Record<string, string> = { WF_SYNC_CONFIG: join(dir, 'config.yaml') };
 		for (const [name, value] of Object.entries(options.env ?? {})) env[name] = inDir(value);
 
-		const child = Bun.spawn([process.execPath, CLI, ...args.map(inDir)], {
-			cwd: dir,
-			env,
-			stdout: 'pipe',
-			stderr: 'pipe',
-		});
-		let expired = false;
-		const deadline = setTimeout(() => {
-			expired = true;
-			child.kill('SIGKILL');
-		}, DEADLINE_MS);
+		let stop: (() => void) | undefined;
+		options.setup?.(world, () => stop?.());
+		// Nothing waits in a fake world, so a daemon that never stops would spin: let it fail instead.
+		const hook = world.beforeSleep;
+		let pauses = 0;
+		world.beforeSleep = (ms) => {
+			if (++pauses > 20_000) throw new Error('the daemon did not stop');
+			hook?.(ms);
+		};
 
 		let asked = false;
-		const read = async (stream: ReadableStream<Uint8Array>) => {
-			const decoder = new TextDecoder();
-			let text = '';
-			for await (const chunk of stream) {
-				text += decoder.decode(chunk, { stream: true });
-				if (!asked && options.stopAt !== undefined && text.includes(options.stopAt)) {
+		const printed = { out: '', err: '' };
+		const print =
+			(stream: 'out' | 'err') =>
+			(...data: unknown[]) => {
+				printed[stream] += `${format(...data)}\n`;
+				if (!asked && options.stopAt !== undefined && printed[stream].includes(options.stopAt)) {
 					asked = true;
-					child.kill('SIGTERM');
+					stop?.();
 				}
-			}
-			return text;
+			};
+		const host: Host = {
+			env,
+			out: print('out'),
+			err: print('err'),
+			onStop: (handler) => {
+				stop = handler;
+			},
 		};
-		const [out, err, code] = await Promise.all([
-			read(child.stdout),
-			read(child.stderr),
-			child.exited,
-		]);
-		clearTimeout(deadline);
-		if (expired) throw new Error(`wf-sync ${args.join(' ')} did not exit in ${DEADLINE_MS} ms`);
+		const code = await main(args.map(inDir), world, host);
+		await options.inspect?.({ dir, printed: printed.out, listened: stop !== undefined });
 
 		const lines = (text: string) =>
 			(text === '' ? [] : text.replace(/\n$/, '').split('\n')).map((line) =>
@@ -98,9 +100,8 @@ async function cli(
 					.replaceAll(address, '<wealthfolio>')
 					.replaceAll(dir, '<dir>'),
 			);
-		return { code, out: lines(out), err: lines(err) };
+		return { code, out: lines(printed.out), err: lines(printed.err) };
 	} finally {
-		server.stop(true);
 		rmSync(dir, { recursive: true, force: true });
 	}
 }
@@ -282,7 +283,7 @@ describe('report', () => {
 
 	test('report prints the table', async () => {
 		const wf = wealthfolio();
-		const now = new Date().toISOString();
+		const now = NOW.toISOString();
 		wf.db.categories = categories;
 		wf.db.rules = [{ id: 'rule', pattern: 'licence', categoryId: 'cat_bills_software' }];
 		wf.db.activities = [
@@ -332,6 +333,19 @@ describe('log level', () => {
 		expect(res.out).toContain(WRITTEN.at(-1)!);
 	});
 
+	test('a LOG_LEVEL that names no level is info', async () => {
+		for (const LOG_LEVEL of ['loud', 'toString']) {
+			const dust =
+				'{ id: cash, type: manual, name: Cash, cash: { USD: 300 }, positions: { USDT: 0.5 } }';
+			const res = await cli(['run'], {
+				config: config({ connectors: [dust], extra: 'stablecoins_as_cash: false' }),
+				env: { LOG_LEVEL },
+			});
+			expect(res.out.filter((line) => line.startsWith('DEBUG'))).toEqual([]);
+			expect(res.out).toContain(WRITTEN.at(-1)!);
+		}
+	});
+
 	test('LOG_LEVEL hides what is below it', async () => {
 		expect(await cli(['run'], { config: config(), env: { LOG_LEVEL: 'error' } })).toEqual({
 			code: 0,
@@ -341,7 +355,190 @@ describe('log level', () => {
 	});
 });
 
-describe('daemon', () => {
+/** A TRON wallet with a well-formed address, and the two servers a pass over it asks. */
+const TRON = `{ id: tr, type: tron, address: 'T${'1'.repeat(33)}' }`;
+const tronServers = () => ({
+	'api.trongrid.io': fakeServer(() => json({ success: true, data: [{ balance: 5_000_000 }] })),
+	'coins.llama.fi': fakeServer(() =>
+		json({ coins: { 'coingecko:tron': { price: 0.25, confidence: 0.99 } } }),
+	),
+});
+
+describe('the world of a command', () => {
+	test('every command reaches the network through the world it was given', async () => {
+		const asked: Record<string, [number, number, number]> = {};
+		for (const command of ['check', 'dry-run', 'run']) {
+			const servers = tronServers();
+			const res = await cli([command], { config: config({ connectors: [TRON] }), servers });
+			asked[command] = [
+				res.code,
+				servers['api.trongrid.io'].calls.length,
+				servers['coins.llama.fi'].calls.length,
+			];
+		}
+		// The exit code, the requests to TronGrid, the requests to DefiLlama.
+		expect(asked).toEqual({ check: [0, 1, 0], 'dry-run': [0, 1, 1], run: [0, 1, 1] });
+	});
+
+	test('the clock of a pass is the clock of the world', async () => {
+		let createdAt: unknown;
+		const res = await cli(['run'], {
+			config: config({ connectors: [TRON] }),
+			servers: tronServers(),
+			inspect: async ({ dir }) => {
+				createdAt = (await Bun.file(join(dir, 'state.json')).json()).assets.TRX.createdAt;
+			},
+		});
+		expect(res.code).toBe(0);
+		expect(createdAt).toBe(NOW.getTime());
+	});
+
+	test("the report counts its months up to the world's now", async () => {
+		const wf = wealthfolio();
+		wf.db.categories = [{ id: 'cat_bills', name: 'Bills', parentId: null }];
+		wf.db.rules = [{ id: 'rule', pattern: 'licence', categoryId: 'cat_bills' }];
+		wf.db.activities = [
+			{
+				accountId: 'enrolled-by-hand',
+				activityType: 'WITHDRAWAL',
+				activityDate: '2027-12-05T00:00:00.000Z',
+				amount: '20',
+				currency: 'USD',
+				notes: 'licence',
+			},
+		];
+
+		const res = await cli(['report', 'Bills'], { config: config(), wf });
+		expect(res.code).toBe(0);
+		expect(res.out[1]!.trim().split(/\s{2,}/)).toEqual(['2027-12', '2028-01', 'Total']);
+	});
+
+	test('a log line carries the time of the world', async () => {
+		let stamped: string[] = [];
+		await cli(['run'], {
+			config: config(),
+			inspect: ({ printed }) => {
+				stamped = printed.split('\n').filter((line) => line.includes('Done:'));
+			},
+		});
+		expect(stamped).toEqual([
+			expect.stringMatching(/^2028-01-15T12:00:00\.000Z INFO {2}\[wf-sync\] Done:/),
+		]);
+	});
+});
+
+/** Runs the daemon on a world where only the login takes time, and says when each pass began. */
+async function daemon(options: {
+	connectors?: string[];
+	/** What a pass takes. */
+	passMinutes?: number;
+	/** Asks to stop while this pass logs in, counted from 1. */
+	stopAtPass?: number;
+	/** Asks to stop this many minutes into a pause. */
+	stopInPause?: number;
+	/** The login of the first pass is refused. */
+	firstLoginFails?: boolean;
+}) {
+	const wf = wealthfolio();
+	const answer = wf.answer;
+	/** When each pass logged in, in minutes from the start. */
+	const starts: number[] = [];
+	let world!: FakeWorld;
+	let stop!: () => void;
+	let stoppedAt = 0;
+	const ask = () => {
+		stoppedAt = world.time.getTime();
+		stop();
+	};
+	const timed = {
+		...wf,
+		answer: async (req: Request) => {
+			if (!req.url.endsWith('/auth/login')) return answer(req);
+			starts.push((world.time.getTime() - NOW.getTime()) / 60_000);
+			world.time = new Date(world.time.getTime() + (options.passMinutes ?? 0) * 60_000);
+			if (starts.length === options.stopAtPass) ask();
+			if (starts.length === 1 && options.firstLoginFails) return json({ error: 'down' }, 500);
+			return answer(req);
+		},
+	};
+
+	let paused = 0;
+	const res = await cli(['daemon'], {
+		config: config({ connectors: options.connectors }),
+		wf: timed,
+		setup: (w, s) => {
+			world = w;
+			stop = s;
+			world.beforeSleep = (ms) => {
+				paused += ms;
+				if (paused === (options.stopInPause ?? 0) * 60_000) ask();
+			};
+		},
+	});
+	return { ...res, wf, starts, sinceStop: world.time.getTime() - stoppedAt };
+}
+
+const STARTED = 'INFO  [wf-sync] Daemon started, interval 60 min';
+const STOPPING = 'INFO  [wf-sync] Stopping after the current run…';
+
+describe('the daemon', () => {
+	test('a pass starts every interval, counted from the start of the one before', async () => {
+		const res = await daemon({ passMinutes: 5, stopAtPass: 3 });
+		expect(res.starts).toEqual([0, 60, 120]);
+	});
+
+	test('a pass longer than the interval is followed by a pause of ten seconds', async () => {
+		const res = await daemon({ passMinutes: 90, stopAtPass: 2 });
+		expect(res.starts).toHaveLength(2);
+		expect(res.starts[1]).toBeCloseTo(90 + 10 / 60, 6);
+	});
+
+	test('a pass that failed does not stop the daemon', async () => {
+		const res = await daemon({ firstLoginFails: true, stopAtPass: 2 });
+		expect(res.code).toBe(0);
+		expect(res.err).toEqual([
+			'ERROR [wf-sync] Run failed: HTTP 500 for /auth/login: {"error":"down"}',
+		]);
+		expect(res.out).toEqual([STARTED, STOPPING, ...WRITTEN]);
+		expect(res.starts).toEqual([0, 60]);
+	});
+
+	test('a stop in the middle of a pass lets it finish', async () => {
+		const res = await daemon({ stopAtPass: 1 });
+		expect(res.code).toBe(0);
+		expect(res.out).toEqual([STARTED, STOPPING, ...WRITTEN]);
+		expect(res.starts).toEqual([0]);
+	});
+
+	test('a stop during the pause ends it within a second', async () => {
+		const res = await daemon({ stopInPause: 10 });
+		expect(res.code).toBe(0);
+		expect(res.out).toEqual([STARTED, ...WRITTEN, STOPPING]);
+		expect(res.starts).toEqual([0]);
+		expect(res.sinceStop).toBeLessThanOrEqual(1000);
+	});
+
+	test('each pass loads the connectors anew and keeps the state', async () => {
+		const res = await daemon({ connectors: [CASH, BROKEN[0]!], stopAtPass: 2 });
+		expect(res.code).toBe(0);
+		expect(res.err).toEqual([CANNOT_LOAD, CANNOT_LOAD]);
+		expect(res.starts).toEqual([0, 60]);
+		expect(res.wf.db.accounts).toHaveLength(1);
+	});
+
+	test('only the daemon listens for a stop', async () => {
+		const listening: string[] = [];
+		for (const command of ['--help', 'check', 'run', 'dry-run', 'report']) {
+			await cli([command], {
+				config: config(),
+				inspect: ({ listened }) => {
+					if (listened) listening.push(command);
+				},
+			});
+		}
+		expect(listening).toEqual([]);
+	});
+
 	test('the daemon stops after the current pass', async () => {
 		expect(await cli(['daemon'], { config: config(), stopAt: 'Done:' })).toEqual({
 			code: 0,

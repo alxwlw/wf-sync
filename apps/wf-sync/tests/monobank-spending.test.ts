@@ -12,13 +12,12 @@ import {
 	type MonoStatementItem,
 } from '../src/connectors/monobank.ts';
 import { type RunSummary, SyncEngine } from '../src/engine.ts';
-import { createLogger } from '../src/log.ts';
 import { spendingReport } from '../src/report.ts';
 import { State } from '../src/state.ts';
 import { WealthfolioClient } from '../src/wealthfolio-http.ts';
 import { makeConfig } from './engine-fakes.ts';
 import { FakeWorld, fakeServer, NOW } from './fake-world.ts';
-import { ctx, json, tableCells } from './helpers.ts';
+import { ctx, json, quietLog, tableCells } from './helpers.ts';
 import { fakeWealthfolio, WEALTHFOLIO } from './wealthfolio-server.ts';
 import { TablePrices } from './table-prices.ts';
 
@@ -90,7 +89,7 @@ describe('monobank statement to spending report', () => {
 		];
 		const config = makeConfig(dir);
 		const state = new State(config.stateFile);
-		const log = createLogger('test');
+		const log = quietLog;
 		const world = new FakeWorld({
 			servers: { 'api.monobank.ua': bank, 'wealthfolio.test': wf },
 		});

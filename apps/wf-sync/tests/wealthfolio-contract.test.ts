@@ -3,11 +3,11 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 
 import type { Entry } from '../src/book.ts';
-import { createLogger } from '../src/log.ts';
 import { type CashTransaction, HoldingsSnapshot } from '../src/models.ts';
 import { WealthfolioClient } from '../src/wealthfolio-http.ts';
 import { AlreadyRecorded, type Category, type Wealthfolio } from '../src/wealthfolio.ts';
 import { FakeWorld } from './fake-world.ts';
+import { quietLog } from './helpers.ts';
 import { MemoryWealthfolio } from './memory-wealthfolio.ts';
 import { fakeWealthfolio, WEALTHFOLIO } from './wealthfolio-server.ts';
 
@@ -46,7 +46,7 @@ function openHttp(): Opened {
 			WEALTHFOLIO,
 			'pw',
 			new FakeWorld({ servers: { 'wealthfolio.test': server } }),
-			createLogger('test'),
+			quietLog,
 		),
 		seed(given) {
 			const { db } = server;

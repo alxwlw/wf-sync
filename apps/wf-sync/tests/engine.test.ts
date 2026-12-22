@@ -6,7 +6,6 @@ import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 
 import { Connector } from '../src/connectors/base.ts';
 import { SyncEngine } from '../src/engine.ts';
-import { createLogger } from '../src/log.ts';
 import { type AccountData, type CashTransaction, HoldingsSnapshot } from '../src/models.ts';
 import { FIRST_QUOTE_WAIT_MS } from '../src/pricing.ts';
 import type { HoldingsAccount, TransactionsAccount } from '../src/sdk.ts';
@@ -18,7 +17,7 @@ import {
 	StaticConnector,
 } from './engine-fakes.ts';
 import { FakeWorld, NOW } from './fake-world.ts';
-import { ctx } from './helpers.ts';
+import { ctx, quietLog } from './helpers.ts';
 import { MemoryWealthfolio } from './memory-wealthfolio.ts';
 
 /** The fixed operations here are from 2026: at `NOW` their ids are past the retention term. */
@@ -30,7 +29,7 @@ describe('engine', () => {
 	const dir = mkdtempSync(join(tmpdir(), 'wfsync-'));
 	const config = makeConfig(dir);
 	const state = new State(config.stateFile);
-	const log = createLogger('test');
+	const log = quietLog;
 	const world = new FakeWorld();
 
 	afterAll(() => {

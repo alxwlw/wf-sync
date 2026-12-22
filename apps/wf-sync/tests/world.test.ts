@@ -1,4 +1,8 @@
-/** The real world, against a local server. The one test file that opens a socket for it. */
+/** The real world and the process around it, against local servers. The one test file that opens a socket. */
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import ccxt from 'ccxt';
@@ -10,6 +14,14 @@ const server = Bun.serve({
 	async fetch(req) {
 		const { pathname } = new URL(req.url);
 		if (pathname === '/silent') return new Promise<Response>(() => {});
+		if (pathname === '/cookies') {
+			return new Response(null, {
+				headers: [
+					['set-cookie', 'a=1; Path=/'],
+					['set-cookie', 'b=2; HttpOnly'],
+				],
+			});
+		}
 		if (pathname === '/stall') {
 			return new Response(
 				new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('part')) }),
@@ -49,6 +61,12 @@ describe('the real world', () => {
 		expect(body).toBe('TimeoutError');
 	});
 
+	// The login of Wealthfolio reads its session from these.
+	test('an answer keeps its cookies', async () => {
+		const res = await realWorld.fetch(at('/cookies'), { ...get, timeoutMs: 5000 });
+		expect(res.headers.getSetCookie()).toEqual(['a=1; Path=/', 'b=2; HttpOnly']);
+	});
+
 	test('sleep and now are the real ones', async () => {
 		const started = performance.now();
 		await realWorld.sleep(20);
@@ -82,4 +100,66 @@ describe('the real world', () => {
 			expect(realWorld.exchange(id)).toBeUndefined();
 		}
 	});
+});
+
+describe('the process', () => {
+	const CLI = join(import.meta.dir, '../src/cli.ts');
+
+	/** `bun src/cli.ts …` as the image runs it. It dies with this runner, and after 20 s in any case. */
+	const spawn = (args: string[], cwd: string) =>
+		Bun.spawn([process.execPath, '--no-orphans', CLI, ...args], {
+			cwd,
+			env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' },
+			stdout: 'pipe',
+			stderr: 'pipe',
+			timeout: 20_000,
+			killSignal: 'SIGKILL',
+		});
+
+	test('bun src/cli.ts --help prints the usage and exits with 0', async () => {
+		const child = spawn(['--help'], tmpdir());
+		const [out, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+		expect(out).toBe(
+			'Usage: wf-sync <run|daemon|dry-run|check|report <category>> [--config path] [--verbose]\n',
+		);
+		expect(code).toBe(0);
+	});
+
+	test.each(['SIGTERM', 'SIGINT'] as const)(
+		'%s stops the daemon',
+		async (signal) => {
+			const refusing = Bun.serve({
+				port: 0,
+				fetch: () => new Response('no', { status: 401 }),
+			});
+			const dir = mkdtempSync(join(tmpdir(), 'wfsync-process-'));
+			await Bun.write(
+				join(dir, 'config.yaml'),
+				`wealthfolio: { url: http://localhost:${refusing.port}, password: pw }\nconnectors: []\n`,
+			);
+			const child = spawn(['daemon'], dir);
+			try {
+				let printed = '';
+				const decoder = new TextDecoder();
+				const read = async (stream: ReadableStream<Uint8Array>) => {
+					let asked = false;
+					for await (const chunk of stream) {
+						printed += decoder.decode(chunk);
+						if (!asked && printed.includes('Run failed:')) {
+							asked = true;
+							child.kill(signal);
+						}
+					}
+				};
+				const [code] = await Promise.all([child.exited, read(child.stderr), read(child.stdout)]);
+				expect(printed).toContain('Stopping after the current run…');
+				expect(code).toBe(0);
+			} finally {
+				child.kill('SIGKILL');
+				refusing.stop(true);
+				rmSync(dir, { recursive: true, force: true });
+			}
+		},
+		30_000,
+	);
 });

@@ -1,4 +1,4 @@
-/** The one way out of wf-sync: what it needs from around it comes as this object. */
+/** How wf-sync's own code reaches the network, the clock, pauses and exchanges: through this object. */
 
 import type { Exchange } from 'ccxt';
 

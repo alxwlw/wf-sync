@@ -2,12 +2,11 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 
 import type { Entry } from '../src/book.ts';
 import { HttpError } from '../src/http.ts';
-import { createLogger } from '../src/log.ts';
 import type { AccountData, CashTransaction } from '../src/models.ts';
 import { chargeOf, originalOf, toActivity, WealthfolioClient } from '../src/wealthfolio-http.ts';
 import { AlreadyRecorded } from '../src/wealthfolio.ts';
 import { FakeWorld, fakeServer, type Handler } from './fake-world.ts';
-import { json } from './helpers.ts';
+import { json, quietLog } from './helpers.ts';
 import { storedActivity, WEALTHFOLIO } from './wealthfolio-server.ts';
 
 const account = { key: 'bank:card', currency: 'UAH' };
@@ -209,7 +208,7 @@ describe('heldEntries', () => {
 		return json({ data });
 	});
 	const world = new FakeWorld({ servers: { 'wealthfolio.test': server } });
-	const client = new WealthfolioClient(WEALTHFOLIO, undefined, world, createLogger('test'));
+	const client = new WealthfolioClient(WEALTHFOLIO, undefined, world, quietLog);
 	const row = (idempotencyKey: string | null, extra: Record<string, unknown> = {}) => ({
 		idempotencyKey,
 		activityType: 'DEPOSIT',
@@ -311,7 +310,7 @@ describe('the HTTP client', () => {
 	const sent = () => server.calls.slice(from).map((c) => `${c.method} ${c.path.slice(7)}`);
 	const bodies = () => server.calls.slice(from).map((c) => c.body);
 	const client = (password?: string) =>
-		new WealthfolioClient(WEALTHFOLIO, password, world, createLogger('test'));
+		new WealthfolioClient(WEALTHFOLIO, password, world, quietLog);
 	const answer = (data: unknown, status = 200) => {
 		handler = () => json(data, status);
 	};
