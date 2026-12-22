@@ -15,11 +15,10 @@ import { HoldingsSnapshot } from '../src/models.ts';
 import { spendingReport } from '../src/report.ts';
 import { State } from '../src/state.ts';
 import { WealthfolioClient } from '../src/wealthfolio-http.ts';
-import { realWorld } from '../src/world-real.ts';
 import { CategorizingConnector, makeConfig, StaticConnector } from './engine-fakes.ts';
-import { NOW } from './fake-world.ts';
+import { FakeWorld, NOW } from './fake-world.ts';
 import { ctx } from './helpers.ts';
-import { fakeWealthfolio } from './wealthfolio-server.ts';
+import { fakeWealthfolio, WEALTHFOLIO } from './wealthfolio-server.ts';
 import { TablePrices } from './table-prices.ts';
 
 describe('requests to Wealthfolio', () => {
@@ -33,7 +32,6 @@ describe('requests to Wealthfolio', () => {
 	});
 	afterAll(() => {
 		setSystemTime();
-		wf.stop();
 		rmSync(dir, { recursive: true, force: true });
 	});
 
@@ -121,7 +119,8 @@ describe('requests to Wealthfolio', () => {
 			},
 		];
 
-		const client = new WealthfolioClient(wf.url, 'pw', realWorld, createLogger('test'));
+		const world = new FakeWorld({ servers: { 'wealthfolio.test': wf } });
+		const client = new WealthfolioClient(WEALTHFOLIO, 'pw', world, createLogger('test'));
 		const summary = await new SyncEngine(
 			config,
 			state,

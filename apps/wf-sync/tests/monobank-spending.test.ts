@@ -16,11 +16,10 @@ import { createLogger } from '../src/log.ts';
 import { spendingReport } from '../src/report.ts';
 import { State } from '../src/state.ts';
 import { WealthfolioClient } from '../src/wealthfolio-http.ts';
-import { realWorld } from '../src/world-real.ts';
 import { makeConfig } from './engine-fakes.ts';
 import { FakeWorld, fakeServer, NOW } from './fake-world.ts';
 import { ctx, json, tableCells } from './helpers.ts';
-import { fakeWealthfolio } from './wealthfolio-server.ts';
+import { fakeWealthfolio, WEALTHFOLIO } from './wealthfolio-server.ts';
 import { TablePrices } from './table-prices.ts';
 
 const card = (id: string, balance: number, digits: string): MonoAccount => ({
@@ -93,20 +92,22 @@ describe('monobank statement to spending report', () => {
 		const config = makeConfig(dir);
 		const state = new State(config.stateFile);
 		const log = createLogger('test');
-		const client = new WealthfolioClient(wf.url, 'pw', realWorld, log);
+		const world = new FakeWorld({
+			servers: { 'api.monobank.ua': bank, 'wealthfolio.test': wf },
+		});
+		const client = new WealthfolioClient(WEALTHFOLIO, 'pw', world, log);
 		const connector = new MonobankConnector(
 			'bank',
 			'monobank',
 			undefined,
 			{ token: 't', jars: false },
-			ctx(state.connector('bank'), new FakeWorld({ servers: { 'api.monobank.ua': bank } })),
+			ctx(state.connector('bank'), world),
 		);
 		summary = await new SyncEngine(config, state, client, new TablePrices(), log).run([connector]);
 		table = await spendingReport(client, 'Bills', NOW);
 	});
 	afterAll(() => {
 		setSystemTime();
-		wf.stop();
 		rmSync(dir, { recursive: true, force: true });
 	});
 

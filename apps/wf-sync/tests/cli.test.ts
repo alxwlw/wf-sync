@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 
 import { fakeWealthfolio } from './wealthfolio-server.ts';
 
@@ -19,16 +19,7 @@ interface Outcome {
 	err: string[];
 }
 
-const servers: ReturnType<typeof fakeWealthfolio>[] = [];
-afterEach(() => {
-	for (const server of servers.splice(0)) server.stop();
-});
-
-function wealthfolio(): ReturnType<typeof fakeWealthfolio> {
-	const wf = fakeWealthfolio();
-	servers.push(wf);
-	return wf;
-}
+const wealthfolio = fakeWealthfolio;
 
 /** Runs one command of wf-sync to its end. */
 async function cli(
@@ -47,9 +38,15 @@ async function cli(
 	const wf = options.wf ?? wealthfolio();
 	const dir = mkdtempSync(join(tmpdir(), 'wfsync-cli-'));
 	const inDir = (text: string) => text.replaceAll('<dir>', dir);
+	// The process is a real one, so it reaches the fake through a socket.
+	const server = Bun.serve({ port: 0, fetch: (req) => wf.answer(req) });
+	const address = `http://localhost:${server.port}`;
 	try {
 		if (options.config !== undefined) {
-			await Bun.write(join(dir, 'config.yaml'), options.config.replaceAll('<wealthfolio>', wf.url));
+			await Bun.write(
+				join(dir, 'config.yaml'),
+				options.config.replaceAll('<wealthfolio>', address),
+			);
 		}
 		const env: Record<string, string> = {
 			PATH: process.env.PATH ?? '',
@@ -98,11 +95,12 @@ async function cli(
 					? `UNSTAMPED ${line}`
 					: line.replace(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z /, '')
 				)
-					.replaceAll(wf.url, '<wealthfolio>')
+					.replaceAll(address, '<wealthfolio>')
 					.replaceAll(dir, '<dir>'),
 			);
 		return { code, out: lines(out), err: lines(err) };
 	} finally {
+		server.stop(true);
 		rmSync(dir, { recursive: true, force: true });
 	}
 }

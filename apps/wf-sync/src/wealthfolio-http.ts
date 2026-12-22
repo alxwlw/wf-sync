@@ -427,7 +427,7 @@ export class WealthfolioClient implements Wealthfolio {
 			volume: '0',
 			currency: 'USD',
 			dataSource: 'MANUAL',
-			createdAt: new Date().toISOString(),
+			createdAt: this.world.now().toISOString(),
 			notes: 'wf-sync',
 		});
 	}

@@ -1,15 +1,15 @@
 /** What both adapters of `Wealthfolio` do, told in the words of the interface alone. */
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 
 import type { Entry } from '../src/book.ts';
 import { createLogger } from '../src/log.ts';
 import { type CashTransaction, HoldingsSnapshot } from '../src/models.ts';
 import { WealthfolioClient } from '../src/wealthfolio-http.ts';
 import { AlreadyRecorded, type Category, type Wealthfolio } from '../src/wealthfolio.ts';
-import { realWorld } from '../src/world-real.ts';
+import { FakeWorld } from './fake-world.ts';
 import { MemoryWealthfolio } from './memory-wealthfolio.ts';
-import { fakeWealthfolio } from './wealthfolio-server.ts';
+import { fakeWealthfolio, WEALTHFOLIO } from './wealthfolio-server.ts';
 
 /** What Wealthfolio holds before the test starts. */
 interface Given {
@@ -24,7 +24,6 @@ interface Opened {
 	seed(given: Given): void;
 	/** The interface has no way to read it back. */
 	baseCurrency(): unknown;
-	stop(): void;
 }
 
 function openMemory(): Opened {
@@ -37,14 +36,18 @@ function openMemory(): Opened {
 			for (const q of given.quoted ?? []) wf.quotes.set(q.assetId, q.at);
 		},
 		baseCurrency: () => wf.baseCurrency,
-		stop: () => {},
 	};
 }
 
 function openHttp(): Opened {
 	const server = fakeWealthfolio();
 	return {
-		wf: new WealthfolioClient(server.url, 'pw', realWorld, createLogger('test')),
+		wf: new WealthfolioClient(
+			WEALTHFOLIO,
+			'pw',
+			new FakeWorld({ servers: { 'wealthfolio.test': server } }),
+			createLogger('test'),
+		),
 		seed(given) {
 			const { db } = server;
 			for (const c of given.categories ?? [])
@@ -54,7 +57,6 @@ function openHttp(): Opened {
 				db.latest[q.assetId] = { quote: { timestamp: q.at.toISOString() } };
 		},
 		baseCurrency: () => server.db.settings.baseCurrency,
-		stop: () => void server.stop(),
 	};
 }
 
@@ -86,7 +88,6 @@ describe.each([
 		opened = open();
 		wf = opened.wf;
 	});
-	afterEach(() => opened.stop());
 
 	const newAccount = async (key: string) =>
 		wf.createAccount({
