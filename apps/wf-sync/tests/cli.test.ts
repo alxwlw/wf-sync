@@ -93,8 +93,11 @@ async function cli(
 
 		const lines = (text: string) =>
 			(text === '' ? [] : text.replace(/\n$/, '').split('\n')).map((line) =>
-				line
-					.replace(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z /, '')
+				// A log line has to carry its time: one without it is marked, so no expectation matches.
+				(/^(DEBUG|INFO |WARN |ERROR) \[/.test(line)
+					? `UNSTAMPED ${line}`
+					: line.replace(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z /, '')
+				)
 					.replaceAll(wf.url, '<wealthfolio>')
 					.replaceAll(dir, '<dir>'),
 			);
@@ -257,8 +260,11 @@ describe('dry-run', () => {
 
 	test('dry-run fails when a connector failed', async () => {
 		const res = await cli(['dry-run'], { config: config({ connectors: [...BROKEN, CASH] }) });
-		expect(res.code).toBe(2);
-		expect(res.out).toEqual([...PLAN, `${DONE}; failed: broken, tr`]);
+		expect(res).toEqual({
+			code: 2,
+			out: [...PLAN, `${DONE}; failed: broken, tr`],
+			err: [CANNOT_LOAD, 'ERROR [wf-sync] [tr] fetch failed: [tr] invalid TRON address: 0x123'],
+		});
 	});
 });
 
