@@ -2,7 +2,16 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
+import {
+	afterAll,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	setSystemTime,
+	spyOn,
+	test,
+} from 'bun:test';
 
 import type { Config } from '../src/config.ts';
 import { Connector } from '../src/connectors/base.ts';
@@ -10,7 +19,6 @@ import { SyncEngine } from '../src/engine.ts';
 import { createLogger } from '../src/log.ts';
 import { type AccountData, HoldingsSnapshot } from '../src/models.ts';
 import { State } from '../src/state.ts';
-import { WealthfolioClient } from '../src/wealthfolio-http.ts';
 import {
 	CategorizingConnector,
 	fakeLlama,
@@ -19,15 +27,14 @@ import {
 	StaticConnector,
 } from './engine-fakes.ts';
 import { ctx } from './helpers.ts';
-import { fakeWealthfolio } from './wealthfolio-server.ts';
+import { MemoryWealthfolio } from './memory-wealthfolio.ts';
 
 describe('state commits', () => {
-	const wf = fakeWealthfolio();
+	let wf: MemoryWealthfolio;
 	const llama = fakeLlama();
 	const dir = mkdtempSync(join(tmpdir(), 'wfsync-commits-'));
-	const config = makeConfig(wf.url, dir);
+	const config = makeConfig(dir);
 	const log = createLogger('test');
-	const client = new WealthfolioClient(wf.url, 'pw', log);
 
 	beforeAll(() => {
 		setSystemTime(NOW);
@@ -35,17 +42,20 @@ describe('state commits', () => {
 	});
 	afterAll(() => {
 		setSystemTime();
-		wf.stop();
 		llama.stop();
 		delete process.env.WF_SYNC_LLAMA_URL;
 		rmSync(dir, { recursive: true, force: true });
+	});
+
+	beforeEach(() => {
+		wf = new MemoryWealthfolio();
 	});
 
 	const own = (name: string) => {
 		const stateFile = join(dir, `commit-${name}.json`);
 		return { cfg: { ...config, stateFile }, state: new State(stateFile), stateFile };
 	};
-	const engine = (cfg: Config, state: State) => new SyncEngine(cfg, state, client, log);
+	const engine = (cfg: Config, state: State) => new SyncEngine(cfg, state, wf, log);
 	const cash = (key: string): AccountData => ({
 		key,
 		name: key,
@@ -126,14 +136,10 @@ describe('state commits', () => {
 	test('an audit that switches nothing saves nothing', async () => {
 		const { cfg, state } = own('audit-quoted');
 		state.assets.QUOTED = { id: 'quoted', mode: 'MARKET', createdAt: 0 };
-		const latest = spyOn(client, 'lastQuotes').mockResolvedValue(new Map([['quoted', NOW]]));
+		wf.quotes.set('quoted', NOW);
 		const save = spyOn(state, 'save');
 
-		try {
-			await engine(cfg, state).run([]);
-		} finally {
-			latest.mockRestore();
-		}
+		await engine(cfg, state).run([]);
 
 		expect(save).not.toHaveBeenCalled();
 	});
@@ -144,38 +150,59 @@ describe('state commits', () => {
 		account.holdings!.positions = [{ symbol: 'XYZ', quantity: '2' }];
 		const c = new StaticConnector('held', 'x', undefined, {}, ctx());
 		c.accounts = [account];
-		const assets = spyOn(client, 'assets').mockResolvedValue([
+		wf.coins.push(
 			{ id: 'other', symbol: 'ABC', mode: 'MARKET' },
 			{ id: 'held', symbol: 'XYZ', mode: 'MANUAL' },
-		]);
-		const create = spyOn(client, 'createAsset');
+		);
 
-		try {
-			await engine(cfg, state).run([c]);
-			expect(create).not.toHaveBeenCalled();
-		} finally {
-			assets.mockRestore();
-			create.mockRestore();
-		}
+		await engine(cfg, state).run([c]);
+
+		expect(wf.calls).not.toContain('createAsset');
 
 		expect(state.assets.XYZ).toEqual({ id: 'held', mode: 'MANUAL', createdAt: NOW.getTime() });
 	});
 
-	test.each([
-		[true, ['Wealthfolio had no base currency; set it to USD (base_currency in config)']],
-		[false, []],
-	])('a base currency set by this pass (%p) is announced', async (wasSet, warnings) => {
-		const { cfg, state } = own(`currency-${wasSet}`);
-		const ensure = spyOn(client, 'ensureBaseCurrency').mockResolvedValue(wasSet);
+	test('a fresh Wealthfolio gets the base currency of the config', async () => {
+		const { cfg, state } = own('currency');
+		const pass = () => engine({ ...cfg, baseCurrency: 'EUR' }, state).run([]);
 		const warn = spyOn(log, 'warn');
+		const warnings = () => warn.mock.calls.map((call) => call[0]);
 
 		try {
-			await engine(cfg, state).run([]);
-			expect(warn.mock.calls.map((call) => call[0])).toEqual(warnings);
+			wf.baseCurrency = undefined;
+			await pass();
+			expect<string | undefined>(wf.baseCurrency).toBe('EUR');
+			expect(warnings()).toEqual([
+				'Wealthfolio had no base currency; set it to EUR (base_currency in config)',
+			]);
+
+			warn.mockClear();
+			wf.baseCurrency = 'USD';
+			await pass();
+			expect(wf.baseCurrency).toBe('USD');
+			expect(warnings()).toEqual([]);
 		} finally {
-			ensure.mockRestore();
 			warn.mockRestore();
 		}
+	});
+
+	test('prices are put for MANUAL coins, MARKET ones are refreshed', async () => {
+		const { cfg, state } = own('quotes');
+		wf.coins.push({ id: 'obscure', symbol: 'OBSCURE', mode: 'MANUAL' });
+		const account = cash('quotes-card');
+		account.holdings!.positions = [
+			{ symbol: 'OBSCURE', quantity: '10', priceUsd: 2 },
+			{ symbol: 'BTC', quantity: '1', priceUsd: 100 },
+		];
+		const c = new StaticConnector('quotes', 'x', undefined, {}, ctx());
+		c.accounts = [account];
+
+		const summary = await engine(cfg, state).run([c]);
+
+		expect(summary.failed).toEqual([]);
+		const btc = wf.coins.find((x) => x.symbol === 'BTC')!;
+		expect(wf.prices).toEqual([{ assetId: 'obscure', usd: 2, at: NOW }]);
+		expect(wf.refreshed).toEqual([[btc.id]]);
 	});
 
 	test('a market quote older than four days is warned about, with its time', async () => {
@@ -183,12 +210,8 @@ describe('state commits', () => {
 		state.assets.OLD = { id: 'old', mode: 'MARKET', createdAt: 0 };
 		state.assets.EDGE = { id: 'edge', mode: 'MARKET', createdAt: 0 };
 		const fourDaysAgo = NOW.getTime() - 4 * 86_400_000;
-		const latest = spyOn(client, 'lastQuotes').mockResolvedValue(
-			new Map([
-				['old', new Date(fourDaysAgo - 1)],
-				['edge', new Date(fourDaysAgo)],
-			]),
-		);
+		wf.quotes.set('old', new Date(fourDaysAgo - 1));
+		wf.quotes.set('edge', new Date(fourDaysAgo));
 		const warn = spyOn(log, 'warn');
 
 		try {
@@ -197,7 +220,6 @@ describe('state commits', () => {
 				'OLD: last market quote is from 2028-01-11T11:59:59.999Z; check Wealthfolio market data',
 			]);
 		} finally {
-			latest.mockRestore();
 			warn.mockRestore();
 		}
 	});
@@ -231,7 +253,7 @@ describe('state commits', () => {
 		const { cfg, state, stateFile } = own('no-book');
 		const c = new StaticConnector('no-book', 'x', undefined, {}, ctx());
 		c.accounts = [card('no-book-card')];
-		wf.failBulkOnce();
+		wf.failEntriesOnce();
 
 		const summary = await engine(cfg, state).run([c]);
 
@@ -244,7 +266,7 @@ describe('state commits', () => {
 		const { cfg, state, stateFile } = own('half');
 		const c = new StaticConnector('half', 'x', undefined, {}, ctx());
 		c.accounts = [card('half-first'), card('half-second')];
-		wf.failBulkOnce('half-second');
+		wf.failEntriesOnce('half-second');
 
 		const summary = await engine(cfg, state).run([c]);
 

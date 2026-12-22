@@ -87,7 +87,7 @@ describe('monobank statement to spending report', () => {
 			{ id: 'cat_bills', name: 'Bills', parentId: null },
 			{ id: 'cat_bills_software', name: 'Software', parentId: 'cat_bills' },
 		];
-		const config = makeConfig(wf.url, dir);
+		const config = makeConfig(dir);
 		const state = new State(config.stateFile);
 		const log = createLogger('test');
 		const client = new WealthfolioClient(wf.url, 'pw', log);

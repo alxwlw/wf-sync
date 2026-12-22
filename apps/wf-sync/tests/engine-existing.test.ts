@@ -6,8 +6,8 @@ import { join } from 'node:path';
 
 import {
 	afterAll,
-	afterEach,
 	beforeAll,
+	beforeEach,
 	describe,
 	expect,
 	setSystemTime,
@@ -18,35 +18,31 @@ import {
 import type { Connector } from '../src/connectors/base.ts';
 import { SyncEngine } from '../src/engine.ts';
 import { createLogger } from '../src/log.ts';
-import { type AccountData, HoldingsSnapshot } from '../src/models.ts';
+import { type AccountData, HoldingsSnapshot, type TrackingMode } from '../src/models.ts';
 import { State } from '../src/state.ts';
-import { WealthfolioClient } from '../src/wealthfolio-http.ts';
 import { makeConfig, NOW, StaticConnector } from './engine-fakes.ts';
 import { ctx } from './helpers.ts';
-import { fakeWealthfolio } from './wealthfolio-server.ts';
+import { MemoryWealthfolio } from './memory-wealthfolio.ts';
 
 describe('what Wealthfolio already holds', () => {
-	const wf = fakeWealthfolio();
+	let wf: MemoryWealthfolio;
 	const dir = mkdtempSync(join(tmpdir(), 'wfsync-existing-'));
-	const config = makeConfig(wf.url, dir);
+	const config = makeConfig(dir);
 	const log = createLogger('test');
-	const client = new WealthfolioClient(wf.url, 'pw', log);
 
 	beforeAll(() => {
 		setSystemTime(NOW);
 	});
 	afterAll(() => {
 		setSystemTime();
-		wf.stop();
 		rmSync(dir, { recursive: true, force: true });
 	});
-	afterEach(() => {
-		wf.db.latest = {};
-		wf.failSettings(false);
+	beforeEach(() => {
+		wf = new MemoryWealthfolio();
 	});
 	const file = (name: string) => join(dir, `held-${name}.json`);
 	const pass = (stateFile: string, connector: Connector) =>
-		new SyncEngine({ ...config, stateFile }, new State(stateFile), client, log).run([connector]);
+		new SyncEngine({ ...config, stateFile }, new State(stateFile), wf, log).run([connector]);
 	const connector = (id: string, account: AccountData) => {
 		const c = new StaticConnector(id, 'x', undefined, {}, ctx());
 		c.accounts = [account];
@@ -61,15 +57,9 @@ describe('what Wealthfolio already holds', () => {
 			{ id: `${key}-1`, time: NOW, amount: '-5', currency: 'UAH', balanceAfter: '95' },
 		],
 	});
-	/** An account wf-sync finds by its provider, as the server holds it. */
-	const onServer = (key: string, name: string, trackingMode: string) =>
-		wf.db.accounts.push({
-			id: `preset-${key}`,
-			name,
-			provider: 'WF_SYNC',
-			providerAccountId: key,
-			trackingMode,
-		});
+	/** An account wf-sync finds by its key, as Wealthfolio holds it. */
+	const held = (key: string, name: string, mode?: TrackingMode) =>
+		wf.stored.push({ id: `preset-${key}`, name, key, mode });
 
 	test('an account known by id is used even when its provider is gone', async () => {
 		const stateFile = file('known');
@@ -81,35 +71,35 @@ describe('what Wealthfolio already holds', () => {
 			holdings: Object.assign(new HoldingsSnapshot(), { cash: { USD: '7' } }),
 		});
 		expect((await pass(stateFile, c)).failed).toEqual([]);
-		const account = wf.db.accounts.find((a) => a.name === 'Known');
-		account.provider = null;
-		account.providerAccountId = null;
+		const account = wf.stored.find((a) => a.name === 'Known')!;
+		delete account.key;
 
 		const summary = await pass(stateFile, c);
 
 		expect(summary.failed).toEqual([]);
-		expect(wf.db.accounts.filter((a) => a.name === 'Known')).toHaveLength(1);
-		expect(wf.db.snapshots.filter((x) => x.accountId === account.id)).toHaveLength(2);
+		expect(wf.stored.filter((a) => a.name === 'Known')).toHaveLength(1);
+		expect(wf.snapshots.filter((x) => x.accountId === account.id)).toHaveLength(2);
 	});
 
 	test('an account in the other mode fails its connector', async () => {
-		onServer('mode', 'Mode', 'HOLDINGS');
+		held('mode', 'Mode', 'HOLDINGS');
 		const summary = await pass(file('mode'), connector('mode', card('mode', 'Mode')));
 		expect(summary.failed).toEqual([
 			{ id: 'mode', error: 'Account "Mode" is in HOLDINGS mode, wf-sync needs TRANSACTIONS' },
 		]);
-		expect(wf.db.activities.filter((x) => x.accountId === 'preset-mode')).toEqual([]);
+		expect(wf.entries.filter((x) => x.accountId === 'preset-mode')).toEqual([]);
 	});
 
 	test('an account whose mode is not set is used', async () => {
-		onServer('notset', 'Not set', 'NOT_SET');
+		held('notset', 'Not set');
 		const summary = await pass(file('notset'), connector('notset', card('notset', 'Not set')));
 		expect(summary.failed).toEqual([]);
 		expect(summary.ok).toEqual(['notset']);
-		expect(wf.db.accounts.filter((a) => a.name === 'Not set')).toHaveLength(1);
-		expect(
-			wf.db.activities.filter((x) => x.accountId === 'preset-notset').map((x) => x.sourceRecordId),
-		).toEqual(['opening', 'notset-1']);
+		expect(wf.stored.filter((a) => a.name === 'Not set')).toHaveLength(1);
+		expect(wf.entries.filter((x) => x.accountId === 'preset-notset').map((x) => x.id)).toEqual([
+			'opening',
+			'notset-1',
+		]);
 	});
 
 	test('an asset known by id is used even when it is no longer a coin in USD', async () => {
@@ -117,13 +107,8 @@ describe('what Wealthfolio already holds', () => {
 		const seed = new State(stateFile);
 		seed.assets.KEPT = { id: 'kept', mode: 'MANUAL' };
 		seed.save();
-		wf.db.assets.push({
-			id: 'kept',
-			instrumentSymbol: 'KEPT',
-			instrumentType: 'EQUITY',
-			quoteCcy: 'EUR',
-			quoteMode: 'MANUAL',
-		});
+		// Not a coin quoted in USD, so it has no symbol here.
+		wf.coins.push({ id: 'kept', mode: 'MANUAL' });
 		const holdings = new HoldingsSnapshot();
 		holdings.addPosition({ symbol: 'KEPT', quantity: '10', priceUsd: 3 });
 
@@ -139,33 +124,27 @@ describe('what Wealthfolio already holds', () => {
 		);
 
 		expect(summary.failed).toEqual([]);
-		const account = wf.db.accounts.find((a) => a.providerAccountId === 'kept');
-		const snapshot = wf.db.snapshots.find((x) => x.accountId === account.id);
-		expect(snapshot.holdings.map((h: any) => h.assetId)).toEqual(['kept']);
-		expect(wf.db.assets.filter((a) => a.instrumentSymbol === 'KEPT')).toHaveLength(1);
+		const account = wf.stored.find((a) => a.key === 'kept')!;
+		const snapshot = wf.snapshots.find((x) => x.accountId === account.id)!;
+		expect(snapshot.positions.map((h) => h.assetId)).toEqual(['kept']);
+		expect(wf.coins.map((a) => a.id)).toEqual(['kept']);
 	});
 
 	test('a last quote with an unreadable time leaves the asset to Wealthfolio', async () => {
 		const state = new State(file('odd'));
 		state.assets.ODD = { id: 'odd', mode: 'MARKET', createdAt: 0 };
-		wf.db.latest = { odd: { quote: { timestamp: 'soon' } } };
+		wf.quotes.set('odd', new Date(NaN));
 
-		const from = wf.calls.length;
-		const summary = await new SyncEngine(config, state, client, log).run([]);
+		const summary = await new SyncEngine(config, state, wf, log).run([]);
 
 		expect(summary.failed).toEqual([]);
-		expect(
-			wf.calls
-				.slice(from)
-				.filter((c) => c.path === '/api/v1/market-data/quotes/latest')
-				.map((c) => c.body),
-		).toEqual([{ assetIds: ['odd'] }]);
+		expect(wf.calls.filter((c) => c === 'lastQuotes')).toHaveLength(1);
 		expect(state.assets.ODD?.mode).toBe('MARKET');
-		expect(wf.db.modes.filter((m) => m.id === 'odd')).toEqual([]);
+		expect(wf.calls).not.toContain('setQuoteMode');
 	});
 
 	test('settings that cannot be read only warn: the accounts are still written', async () => {
-		wf.failSettings(true);
+		wf.settingsFail = true;
 		const warn = spyOn(log, 'warn');
 		const summary = await pass(
 			file('settings'),
@@ -183,11 +162,11 @@ describe('what Wealthfolio already holds', () => {
 		expect(summary.failed).toEqual([]);
 		expect(summary.ok).toEqual(['settings']);
 		expect(warnings).toEqual([
-			expect.stringMatching(/^Could not check Wealthfolio base currency: HTTP 500 /),
+			'Could not check Wealthfolio base currency: settings are not available',
 		]);
-		const account = wf.db.accounts.find((a) => a.providerAccountId === 'settings');
-		expect(wf.db.snapshots.filter((x) => x.accountId === account.id)).toMatchObject([
-			{ cashBalances: { USD: '3' } },
+		const account = wf.stored.find((a) => a.key === 'settings')!;
+		expect(wf.snapshots.filter((x) => x.accountId === account.id)).toMatchObject([
+			{ cash: { USD: '3' } },
 		]);
 	});
 });

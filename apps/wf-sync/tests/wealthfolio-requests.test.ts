@@ -23,7 +23,7 @@ describe('requests to Wealthfolio', () => {
 	const wf = fakeWealthfolio();
 	const dir = mkdtempSync(join(tmpdir(), 'wfsync-requests-'));
 	// Not the currency of the fixtures: the request below has to take it from here.
-	const config = { ...makeConfig(wf.url, dir), baseCurrency: 'EUR' };
+	const config = { ...makeConfig(dir), baseCurrency: 'EUR' };
 
 	beforeAll(() => {
 		setSystemTime(NOW);

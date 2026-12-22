@@ -48,9 +48,10 @@ export class CategorizingConnector extends StaticConnector {
 	}
 }
 
-export function makeConfig(url: string, dir: string): Config {
+export function makeConfig(dir: string): Config {
 	return {
-		wealthfolioUrl: url,
+		// No server behind it: an engine test that reaches for the network fails at once.
+		wealthfolioUrl: 'http://wealthfolio.invalid',
 		wealthfolioPassword: 'pw',
 		baseCurrency: 'USD',
 		intervalMinutes: 60,
