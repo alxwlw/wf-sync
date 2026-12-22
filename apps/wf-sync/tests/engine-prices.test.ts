@@ -180,6 +180,34 @@ describe('prices in a pass', () => {
 		state.assets[symbol]!.mode = 'MANUAL';
 	};
 
+	test('a coin wf-sync prices itself is not said to rely on market data', async () => {
+		config.pricing = { manualSymbols: ['NEW'], exchanges: [] };
+		manual('XYZ');
+
+		await pass(
+			account('Wallet', { symbol: 'XYZ', quantity: '4' }, { symbol: 'NEW', quantity: '1' }),
+		);
+
+		expect(warnings).toEqual([
+			'Wallet: no USD price found for XYZ; it is priced by wf-sync, so it gets no new quote',
+			'Wallet: no USD price found for NEW; it is priced by wf-sync, so it gets no new quote',
+		]);
+	});
+
+	test('a coin still MARKET keeps the market text even when manual_symbols names it', async () => {
+		config.pricing = { manualSymbols: ['XYZ'], exchanges: [] };
+		known('XYZ', HOUR);
+		const c = new StaticConnector('static', 'x', undefined, {}, ctx());
+		c.accounts = [account('Wallet', { symbol: 'XYZ', quantity: '4' })];
+
+		// A dry run changes no quote mode, so the asset is still MARKET when it is warned about.
+		await new SyncEngine(config, state, wf, new TablePrices(), log).run([c], { dryRun: true });
+
+		expect(warnings).toEqual([
+			'Wallet: no USD price found for XYZ; relying on Wealthfolio market data',
+		]);
+	});
+
 	test('quotes are not asked for when no asset is due', async () => {
 		known('FRESH', HOUR);
 		manual('MINE');

@@ -391,10 +391,13 @@ export class SyncEngine {
 			this.log.debug(`${account}: dust ${quantity} ${symbol} (~$${usd.toFixed(2)}) skipped`);
 		}
 		for (const symbol of unpriced) {
-			// Wealthfolio may still price it (Yahoo); otherwise it will show without value.
-			this.log.warn(
-				`${account}: no USD price found for ${symbol}; relying on Wealthfolio market data`,
-			);
+			// A MARKET asset may still be priced by Wealthfolio (Yahoo); a MANUAL one keeps its last quote.
+			const mode = this.state.assets[symbol]?.mode ?? newAssetMode(symbol, this.config);
+			const outlook =
+				mode === 'MANUAL'
+					? 'it is priced by wf-sync, so it gets no new quote'
+					: 'relying on Wealthfolio market data';
+			this.log.warn(`${account}: no USD price found for ${symbol}; ${outlook}`);
 		}
 	}
 
