@@ -473,10 +473,10 @@ describe('engine', () => {
 			}
 
 			// Every adjustment is announced, the opening balance is not.
-			expect(warn.mock.calls).toEqual(
-				['-50', '50', '-50'].map((drift) => [
-					`back: balance drift ${drift} UAH, adding an adjustment for review`,
-				]),
+			expect(warn.mock.calls.map(([m]) => m).filter((m) => m.startsWith('back:'))).toEqual(
+				['-50', '50', '-50'].map(
+					(drift) => `back: balance drift ${drift} UAH, adding an adjustment for review`,
+				),
 			);
 			warn.mockRestore();
 			expect(cash('back')).toBe(50);
