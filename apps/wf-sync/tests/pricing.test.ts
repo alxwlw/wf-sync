@@ -1,31 +1,17 @@
 /** Which source gives a position its price, and in what order they are asked. */
 
-import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 
-import ccxt, { type Exchange, type Tickers } from 'ccxt';
-
-import { createLogger } from '../src/log.ts';
 import type { Position } from '../src/models.ts';
-import { PriceOracle } from '../src/pricing.ts';
-import { json, mockServer } from './helpers.ts';
+import { priceAll } from '../src/pricing.ts';
+import { TablePrices } from './table-prices.ts';
 
 interface World {
 	/** DefiLlama id → price. An id left out is unknown to it. */
 	coins?: Record<string, { usd: number; confidence?: number }>;
-	/** Exchange → pair → last price. Every exchange a case can reach is listed, so none goes to the network. */
+	/** Exchange → pair → last price. */
 	tickers?: Record<string, Record<string, number>>;
 }
-
-const llamaUrl = process.env.WF_SYNC_LLAMA_URL;
-let llama: ReturnType<typeof mockServer> | undefined;
-
-afterEach(() => {
-	mock.restore();
-	llama?.stop();
-	llama = undefined;
-	if (llamaUrl === undefined) delete process.env.WF_SYNC_LLAMA_URL;
-	else process.env.WF_SYNC_LLAMA_URL = llamaUrl;
-});
 
 /** The price of each symbol, and what was asked for it in order: "coins a,b", "tickers gate". */
 async function price(
@@ -33,35 +19,12 @@ async function price(
 	world: World,
 	exchanges: string[] = [],
 ): Promise<{ usd: Record<string, number>; asked: string[] }> {
-	const asked: string[] = [];
-	const listed = world.tickers ?? {};
-	for (const id of [...exchanges, ...positions.map((p) => p.priceExchange)])
-		if (id && !listed[id]) throw new Error(`${id} has no tickers in this world`);
-	llama = mockServer((_req, url) => {
-		// A stray request for the root, from an unrelated client on the machine, is not a lookup.
-		if (url.pathname === '/') return json({}, 404);
-		const ids = url.pathname.slice(1).split(',');
-		asked.push(`coins ${ids.join(',')}`);
-		const coins: Record<string, object> = {};
-		for (const id of ids) {
-			const c = world.coins?.[id];
-			if (c) coins[id] = { price: c.usd, confidence: c.confidence };
-		}
-		return json({ coins });
-	});
-	process.env.WF_SYNC_LLAMA_URL = llama.url;
-	const classes = ccxt as unknown as Record<string, { prototype: Exchange }>;
-	for (const [id, pairs] of Object.entries(listed)) {
-		const tickers = Object.fromEntries(
-			Object.entries(pairs).map(([pair, last]) => [pair, { last }]),
-		);
-		spyOn(classes[id]!.prototype, 'fetchTickers').mockImplementation(async () => {
-			asked.push(`tickers ${id}`);
-			return tickers as unknown as Tickers;
-		});
-	}
-	const prices = await new PriceOracle(exchanges, createLogger('test')).priceAll(positions);
-	return { usd: Object.fromEntries([...prices].map(([p, v]) => [p.symbol, v.usd])), asked };
+	const source = new TablePrices(world);
+	const prices = await priceAll(positions, source, exchanges);
+	return {
+		usd: Object.fromEntries([...prices].map(([p, v]) => [p.symbol, v])),
+		asked: source.asked,
+	};
 }
 
 const held = (symbol: string, more: Partial<Position> = {}): Position => ({

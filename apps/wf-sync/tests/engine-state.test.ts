@@ -21,7 +21,7 @@ import { type AccountData, HoldingsSnapshot } from '../src/models.ts';
 import { State } from '../src/state.ts';
 import {
 	CategorizingConnector,
-	fakeLlama,
+	enginePrices,
 	makeConfig,
 	NOW,
 	StaticConnector,
@@ -31,19 +31,15 @@ import { MemoryWealthfolio } from './memory-wealthfolio.ts';
 
 describe('state commits', () => {
 	let wf: MemoryWealthfolio;
-	const llama = fakeLlama();
 	const dir = mkdtempSync(join(tmpdir(), 'wfsync-commits-'));
 	const config = makeConfig(dir);
 	const log = createLogger('test');
 
 	beforeAll(() => {
 		setSystemTime(NOW);
-		process.env.WF_SYNC_LLAMA_URL = llama.url;
 	});
 	afterAll(() => {
 		setSystemTime();
-		llama.stop();
-		delete process.env.WF_SYNC_LLAMA_URL;
 		rmSync(dir, { recursive: true, force: true });
 	});
 
@@ -55,7 +51,7 @@ describe('state commits', () => {
 		const stateFile = join(dir, `commit-${name}.json`);
 		return { cfg: { ...config, stateFile }, state: new State(stateFile), stateFile };
 	};
-	const engine = (cfg: Config, state: State) => new SyncEngine(cfg, state, wf, log);
+	const engine = (cfg: Config, state: State) => new SyncEngine(cfg, state, wf, enginePrices(), log);
 	const cash = (key: string): AccountData => ({
 		key,
 		name: key,

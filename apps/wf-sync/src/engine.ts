@@ -17,7 +17,7 @@ import {
 	type QuoteMode,
 	trackingMode,
 } from './models.ts';
-import { type Price, PriceOracle } from './pricing.ts';
+import { priceAll, type PriceSource } from './pricing.ts';
 import type { AssetState, State } from './state.ts';
 import { isUsdStable } from './symbols.ts';
 import {
@@ -86,7 +86,6 @@ export async function buildConnectors(
 }
 
 export class SyncEngine {
-	private oracle: PriceOracle;
 	private wfAccounts?: StoredAccount[];
 	private wfAssets?: StoredAsset[];
 
@@ -94,10 +93,9 @@ export class SyncEngine {
 		private readonly config: Config,
 		private readonly state: State,
 		private readonly wf: Wealthfolio,
+		private readonly prices: PriceSource,
 		private readonly log: Logger,
-	) {
-		this.oracle = new PriceOracle(config.pricing.exchanges, log.child('prices'));
-	}
+	) {}
 
 	async run(connectors: Connector[], opts: { dryRun?: boolean } = {}): Promise<RunSummary> {
 		const summary: RunSummary = { ok: [], failed: [], accounts: 0, activities: 0, totalUsd: 0 };
@@ -129,7 +127,7 @@ export class SyncEngine {
 		const allPositions = fetched.flatMap((f) =>
 			f.accounts.flatMap((a) => a.holdings?.positions ?? []),
 		);
-		const prices = await this.oracle.priceAll(allPositions);
+		const prices = await priceAll(allPositions, this.prices, this.config.pricing.exchanges);
 		const symbolPrices = new Map<string, number>(); // normalized symbol → usd
 		for (const f of fetched) {
 			for (const a of f.accounts) {
@@ -208,7 +206,7 @@ export class SyncEngine {
 	/** Stablecoins → USD cash (optional), drop dust. */
 	private normalize(
 		a: AccountData,
-		prices: Map<Position, Price>,
+		prices: Map<Position, number>,
 		symbolPrices: Map<string, number>,
 	): HoldingsSnapshot {
 		const src = a.holdings!;
@@ -216,24 +214,24 @@ export class SyncEngine {
 		for (const [ccy, amt] of Object.entries(src.cash)) if (!isZero(amt)) out.addCash(ccy, amt);
 
 		for (const p of src.positions) {
-			const price = prices.get(p);
+			const usd = prices.get(p);
 			const symbol = p.symbol.toUpperCase();
 			if (this.config.stablecoinsAsCash && isUsdStable(symbol)) {
 				out.addCash('USD', p.quantity);
 				continue;
 			}
-			const value = price ? toNumber(p.quantity) * price.usd : undefined;
+			const value = usd !== undefined ? toNumber(p.quantity) * usd : undefined;
 			if (value !== undefined && value < this.config.minValueUsd) {
 				this.log.debug(`${a.name}: dust ${p.quantity} ${symbol} (~$${value.toFixed(2)}) skipped`);
 				continue;
 			}
-			if (!price) {
+			if (usd === undefined) {
 				// Wealthfolio may still price it (Yahoo); otherwise it will show without value.
 				this.log.warn(
 					`${a.name}: no USD price found for ${symbol}; relying on Wealthfolio market data`,
 				);
 			} else if (!symbolPrices.has(symbol)) {
-				symbolPrices.set(symbol, price.usd);
+				symbolPrices.set(symbol, usd);
 			}
 			out.addPosition({ ...p, symbol });
 		}

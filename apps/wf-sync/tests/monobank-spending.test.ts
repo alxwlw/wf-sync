@@ -19,6 +19,7 @@ import { WealthfolioClient } from '../src/wealthfolio-http.ts';
 import { makeConfig, NOW } from './engine-fakes.ts';
 import { ctx, json, mockServer, tableCells } from './helpers.ts';
 import { fakeWealthfolio } from './wealthfolio-server.ts';
+import { TablePrices } from './table-prices.ts';
 
 const card = (id: string, balance: number, digits: string): MonoAccount => ({
 	id,
@@ -98,7 +99,7 @@ describe('monobank statement to spending report', () => {
 			{ token: 't', api_url: bank.url, min_interval_ms: 0, jars: false },
 			ctx(state.connector('bank')),
 		);
-		summary = await new SyncEngine(config, state, client, log).run([connector]);
+		summary = await new SyncEngine(config, state, client, new TablePrices(), log).run([connector]);
 		table = await spendingReport(client, 'Bills', NOW);
 	});
 	afterAll(() => {

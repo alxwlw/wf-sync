@@ -5,21 +5,13 @@ import { join } from 'node:path';
 import type { Config } from '../src/config.ts';
 import { Connector } from '../src/connectors/base.ts';
 import { type AccountData, HoldingsSnapshot, type SpendingRule } from '../src/models.ts';
-import { json, mockServer } from './helpers.ts';
+import { TablePrices } from './table-prices.ts';
 
-/** Fake of DefiLlama's price endpoint. */
-export function fakeLlama() {
-	return mockServer((_req, url) => {
-		const ids = url.pathname.split('/').pop()!.split(',');
-		const coins: Record<string, any> = {};
-		for (const id of ids) {
-			if (id === 'coingecko:bitcoin')
-				coins[id] = { price: 100000, symbol: 'BTC', confidence: 0.99 };
-			if (id === 'solana:MintJTO') coins[id] = { price: 2, symbol: 'JTO', confidence: 0.99 };
-		}
-		return json({ coins });
+/** The coins the engine tests hold. */
+export const enginePrices = () =>
+	new TablePrices({
+		coins: { 'coingecko:bitcoin': { usd: 100000 }, 'solana:MintJTO': { usd: 2 } },
 	});
-}
 
 export class StaticConnector extends Connector {
 	accounts: AccountData[] = [];

@@ -6,7 +6,8 @@ import ccxt, { type Exchange, type Tickers } from 'ccxt';
 
 import type { Logger } from '../src/log.ts';
 import type { Position } from '../src/models.ts';
-import { PriceOracle } from '../src/pricing.ts';
+import { priceAll } from '../src/pricing.ts';
+import { MarketPrices } from '../src/pricing-http.ts';
 import { json, mockServer } from './helpers.ts';
 
 /** A ticker as ccxt shapes it, the fields a price can come from. */
@@ -18,7 +19,9 @@ interface Quote {
 }
 
 /** DefiLlama's answer to one request: the coins it knows, or a refusal. */
-type Answer = { coins: Record<string, { price: number }> } | { status: number };
+type Answer =
+	| { coins: Record<string, { price: number; confidence?: number }> }
+	| { status: number };
 
 interface World {
 	/** Left out → DefiLlama knows no coin. */
@@ -38,8 +41,8 @@ afterEach(() => {
 	else process.env.WF_SYNC_LLAMA_URL = llamaUrl;
 });
 
-/** The price of each symbol, the warnings, and every request DefiLlama and the exchanges got. */
-async function lookup(positions: Position[], world: World, exchanges: string[] = []) {
+/** The network adapter over a faked network, its warnings, and every request DefiLlama and the exchanges got. */
+function market(world: World) {
 	const requests: { ids: string[]; query: string }[] = [];
 	const asked: string[] = [];
 	const warnings: string[] = [];
@@ -50,9 +53,6 @@ async function lookup(positions: Position[], world: World, exchanges: string[] =
 		error: (m) => warnings.push(m),
 		child: () => log,
 	};
-	const listed = world.tickers ?? {};
-	for (const id of [...exchanges, ...positions.map((p) => p.priceExchange)])
-		if (id && id in ccxt && !listed[id]) throw new Error(`${id} has no tickers in this world`);
 	llama = mockServer((_req, url) => {
 		// A stray request for the root, from an unrelated client on the machine, is not a lookup.
 		if (url.pathname === '/') return json({}, 404);
@@ -64,89 +64,117 @@ async function lookup(positions: Position[], world: World, exchanges: string[] =
 	});
 	process.env.WF_SYNC_LLAMA_URL = llama.url;
 	const classes = ccxt as unknown as Record<string, { prototype: Exchange }>;
-	for (const [id, answer] of Object.entries(listed)) {
+	for (const [id, answer] of Object.entries(world.tickers ?? {})) {
 		spyOn(classes[id]!.prototype, 'fetchTickers').mockImplementation(async () => {
 			asked.push(id);
 			if (answer instanceof Error) throw answer;
 			return answer as unknown as Tickers;
 		});
 	}
-	const prices = await new PriceOracle(exchanges, log).priceAll(positions);
-	const usd = Object.fromEntries([...prices].map(([p, v]) => [p.symbol, v.usd]));
-	return { usd, warnings, requests, asked };
+	return { prices: new MarketPrices(log), warnings, requests, asked };
 }
 
-const held = (symbol: string, priceRef?: string): Position => ({
-	symbol,
-	quantity: '1',
-	...(priceRef ? { priceRef } : {}),
-});
+const held = (symbol: string): Position => ({ symbol, quantity: '1' });
 
 describe('prices from the network', () => {
 	test('a ticker gives its last price, else close, else the middle of bid and ask', async () => {
-		const got = await lookup(
-			[held('AAA'), held('BBB'), held('CCC'), held('DDD'), held('EEE')],
-			{
-				tickers: {
-					binance: {
-						'AAA/USDT': { last: 5, close: 4 },
-						'BBB/USDT': { close: 4, bid: 1, ask: 2 },
-						'CCC/USDT': { bid: 2, ask: 4 },
-						'DDD/USDT': { bid: 2 },
-						'EEE/USDT': { last: 0, close: 4 },
-					},
+		const got = market({
+			tickers: {
+				binance: {
+					'AAA/USDT': { last: 5, close: 4 },
+					'BBB/USDT': { close: 4, bid: 1, ask: 2 },
+					'CCC/USDT': { bid: 2, ask: 4 },
+					'DDD/USDT': { bid: 2 },
+					'EEE/USDT': { last: 0, close: 4 },
+					'FFF/USDT': { last: -1 },
+					'GGG/USDT': { last: Number.POSITIVE_INFINITY },
 				},
 			},
-			['binance'],
+		});
+		expect(await got.prices.tickers('binance')).toEqual(
+			new Map([
+				['AAA/USDT', 5],
+				['BBB/USDT', 4],
+				['CCC/USDT', 3],
+			]),
 		);
-		expect(got.usd).toEqual({ AAA: 5, BBB: 4, CCC: 3 });
 	});
 
+	// The second half is a rule of `priceAll`: the adapter remembers nothing.
 	test('an exchange that does not answer is logged and left out', async () => {
-		const got = await lookup(
-			[held('AAA'), held('BBB')],
-			{
-				tickers: {
-					binance: new Error('down'),
-					okx: { 'AAA/USDT': { last: 2 }, 'BBB/USDT': { last: 3 } },
-				},
+		const got = market({
+			tickers: {
+				binance: new Error('down'),
+				okx: { 'AAA/USDT': { last: 2 }, 'BBB/USDT': { last: 3 } },
 			},
-			['binance', 'okx'],
-		);
-		expect(got.usd).toEqual({ AAA: 2, BBB: 3 });
+		});
+		const prices = await priceAll([held('AAA'), held('BBB')], got.prices, ['binance', 'okx']);
+		expect([...prices].map(([p, usd]) => [p.symbol, usd])).toEqual([
+			['AAA', 2],
+			['BBB', 3],
+		]);
 		expect(got.asked).toEqual(['binance', 'okx']);
 		expect(got.warnings).toEqual(['Public tickers from binance unavailable: down']);
 	});
 
 	test('an exchange ccxt does not know has no prices', async () => {
-		const got = await lookup([held('AAA')], {}, ['nope']);
-		expect(got.usd).toEqual({});
+		const got = market({});
+		expect(await got.prices.tickers('nope')).toEqual(new Map());
 		expect(got.warnings).toEqual([]);
 	});
 
-	test('an answer keyed in lower case is found', async () => {
-		const got = await lookup([held('AAA', 'ethereum:0xAB')], {
-			llama: () => ({ coins: { 'ethereum:0xab': { price: 3 } } }),
+	test('nothing is remembered between calls', async () => {
+		let answer = 1;
+		const got = market({
+			llama: () => ({ coins: { 'coingecko:a': { price: answer } } }),
+			tickers: { binance: {} },
 		});
-		expect(got.usd).toEqual({ AAA: 3 });
+		spyOn(ccxt.binance.prototype, 'fetchTickers').mockImplementation(
+			async () => ({ 'AAA/USDT': { last: answer } }) as unknown as Tickers,
+		);
+		const first = [await got.prices.tickers('binance'), await got.prices.coins(['coingecko:a'])];
+		answer = 2;
+		const second = [await got.prices.tickers('binance'), await got.prices.coins(['coingecko:a'])];
+		expect(first).toEqual([new Map([['AAA/USDT', 1]]), new Map([['coingecko:a', { usd: 1 }]])]);
+		expect(second).toEqual([new Map([['AAA/USDT', 2]]), new Map([['coingecko:a', { usd: 2 }]])]);
+	});
+
+	test('an answer keyed in lower case is found', async () => {
+		const got = market({ llama: () => ({ coins: { 'ethereum:0xab': { price: 3 } } }) });
+		expect(await got.prices.coins(['ethereum:0xAB'])).toEqual(
+			new Map([['ethereum:0xAB', { usd: 3 }]]),
+		);
+	});
+
+	test('a coin comes with its confidence, a price of zero included, an unknown one not at all', async () => {
+		const got = market({
+			llama: () => ({
+				coins: {
+					'coingecko:a': { price: 5, confidence: 0.5 },
+					'coingecko:b': { price: 0 },
+				},
+			}),
+		});
+		const coins = await got.prices.coins(['coingecko:a', 'coingecko:b', 'coingecko:c']);
+		expect([...coins.keys()]).toEqual(['coingecko:a', 'coingecko:b']);
+		expect(coins.get('coingecko:a')).toEqual({ usd: 5, confidence: 0.5 });
+		expect(coins.get('coingecko:b')?.usd).toBe(0);
 	});
 
 	test('ids go 80 at a time, and a failed batch leaves the others', async () => {
 		const ids = Array.from({ length: 81 }, (_, i) => `coingecko:c${i}`);
-		const got = await lookup(
-			ids.map((id, i) => held(`C${i}`, id)),
-			{
-				llama: (batch) =>
-					batch.includes('coingecko:c0')
-						? { status: 404 }
-						: { coins: { 'coingecko:c80': { price: 9 } } },
-			},
-		);
+		const got = market({
+			llama: (batch) =>
+				batch.includes('coingecko:c0')
+					? { status: 404 }
+					: { coins: { 'coingecko:c80': { price: 9 } } },
+		});
+		const coins = await got.prices.coins(ids);
 		expect(got.requests).toEqual([
 			{ ids: ids.slice(0, 80), query: '?searchWidth=6h' },
 			{ ids: ['coingecko:c80'], query: '?searchWidth=6h' },
 		]);
-		expect(got.usd).toEqual({ C80: 9 });
+		expect(coins).toEqual(new Map([['coingecko:c80', { usd: 9 }]]));
 		expect(got.warnings).toHaveLength(1);
 		expect(got.warnings[0]).toStartWith('DefiLlama price lookup failed: HTTP 404');
 	});

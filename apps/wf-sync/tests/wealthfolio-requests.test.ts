@@ -18,6 +18,7 @@ import { WealthfolioClient } from '../src/wealthfolio-http.ts';
 import { CategorizingConnector, makeConfig, NOW, StaticConnector } from './engine-fakes.ts';
 import { ctx } from './helpers.ts';
 import { fakeWealthfolio } from './wealthfolio-server.ts';
+import { TablePrices } from './table-prices.ts';
 
 describe('requests to Wealthfolio', () => {
 	const wf = fakeWealthfolio();
@@ -119,10 +120,13 @@ describe('requests to Wealthfolio', () => {
 		];
 
 		const client = new WealthfolioClient(wf.url, 'pw', createLogger('test'));
-		const summary = await new SyncEngine(config, state, client, createLogger('test')).run([
-			exchange,
-			bank,
-		]);
+		const summary = await new SyncEngine(
+			config,
+			state,
+			client,
+			new TablePrices(),
+			createLogger('test'),
+		).run([exchange, bank]);
 		expect(summary.failed).toEqual([]);
 		await spendingReport(client, 'Bills', NOW);
 
