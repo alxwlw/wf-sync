@@ -234,6 +234,11 @@ exports `Connector`, `HoldingsSnapshot`, decimal helpers (`add`, `fromUnits`, â€
 `this.stored(key, init)` is persistent per-connector state (cursors); `onSynced()` runs after a successful
 write.
 
+On an operation, `transfer: { group }` marks a move between your own accounts: both legs carry the same
+group, and without it the record counts as spending or income. `original: { amount, currency }` is the
+amount in the currency of the operation, which `wf-sync report` shows. `metadata` is kept with the record;
+wf-sync does not read it.
+
 ## Limits
 
 - **Cost basis.** Exchange snapshots don't carry it, so per-position gains in Wealthfolio are not real

@@ -14,6 +14,7 @@ export {
 	type AccountType,
 	type CashTransaction,
 	HoldingsSnapshot,
+	type Money,
 	type Position,
 	type SpendingRule,
 } from './models.ts';

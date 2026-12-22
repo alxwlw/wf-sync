@@ -3,7 +3,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import type { Entry } from '../src/book.ts';
 import { createLogger } from '../src/log.ts';
 import type { CashTransaction } from '../src/models.ts';
-import { toActivity, WealthfolioClient } from '../src/wealthfolio.ts';
+import { originalOf, toActivity, WealthfolioClient } from '../src/wealthfolio.ts';
 import { json, mockServer } from './helpers.ts';
 
 const account = { key: 'bank:card', currency: 'UAH' };
@@ -50,12 +50,34 @@ describe('toActivity', () => {
 		['5', 'TRANSFER_IN'],
 		['-5', 'TRANSFER_OUT'],
 	])('a transfer of %s', (amount, activityType) => {
-		const metadata = { transfer: true, transferGroup: 'g1' };
-		expect(convert(operation(amount, { metadata }))).toMatchObject({
+		const record = convert(operation(amount, { transfer: { group: 'g1' } }));
+		expect(record).toMatchObject({
 			...common('a'),
 			activityType,
 			sourceGroupId: 'g1',
 		});
+		expect(record.metadata).toBeUndefined();
+	});
+
+	test('the original amount is stored over the metadata of the connector', () => {
+		const record = convert(
+			operation('-168', {
+				original: { amount: '-4', currency: 'USD' },
+				metadata: { mcc: 5411, operationCurrency: 'mine' },
+			}),
+		);
+		expect(JSON.parse(record.metadata!)).toEqual({
+			mcc: 5411,
+			operationAmount: '-4',
+			operationCurrency: 'USD',
+		});
+	});
+
+	test('metadata of a connector does not make a transfer', () => {
+		const metadata = { transfer: true, transferGroup: 'g1' };
+		const record = convert(operation('-5', { metadata }));
+		expect(record.activityType).toBe('WITHDRAWAL');
+		expect(record.sourceGroupId).toBeUndefined();
 	});
 
 	test('a positive opening balance', () => {
@@ -110,6 +132,31 @@ describe('toActivity', () => {
 		expect(convert(operation('5', { currency: 'EUR' })).currency).toBe('EUR');
 		expect(convert(operation('5', { currency: '' })).currency).toBe('UAH');
 	});
+});
+
+// The keys are literals here on purpose: records already written hold them.
+describe('originalOf', () => {
+	test('reads a record written before', () => {
+		const metadata = { operationAmount: '-4', operationCurrency: 'USD', transfer: true };
+		expect(originalOf({ metadata })).toEqual({ amount: '-4', currency: 'USD' });
+	});
+
+	test('a currency code the connector did not know is a number in older records', () => {
+		const metadata = { operationAmount: '-4', operationCurrency: 36 };
+		expect(originalOf({ metadata })).toEqual({ amount: '-4', currency: '36' });
+	});
+
+	test('zero is an amount', () => {
+		const metadata = { operationAmount: '0', operationCurrency: 'USD' };
+		expect(originalOf({ metadata })).toEqual({ amount: '0', currency: 'USD' });
+	});
+
+	test.each([null, undefined, {}, { operationAmount: '-4' }, { operationCurrency: 'USD' }])(
+		'nothing in %p',
+		(metadata) => {
+			expect(originalOf({ metadata })).toBeUndefined();
+		},
+	);
 });
 
 describe('heldEntries', () => {

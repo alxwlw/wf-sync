@@ -57,6 +57,12 @@ export class HoldingsSnapshot {
 	}
 }
 
+/** A signed amount in a currency of its own. */
+export interface Money {
+	amount: Dec;
+	currency: string;
+}
+
 export interface CashTransaction {
 	/**
 	 * Stable unique id from the source — used for deduplication. It is remembered while the
@@ -72,7 +78,17 @@ export interface CashTransaction {
 	description?: string;
 	/** Own-funds balance right after this operation, if the source reports it. */
 	balanceAfter?: Dec;
-	mcc?: number;
+	/**
+	 * A move between the owner's own accounts. Both legs carry the same group. Wealthfolio counts a
+	 * transfer without a group as spending or income, so the group is required.
+	 */
+	transfer?: { group: string };
+	/**
+	 * The amount in the currency of the operation itself, signed like `amount`: a dollar bill paid
+	 * with a hryvnia card. In the currency of the account it can differ from what left the account.
+	 */
+	original?: Money;
+	/** Kept with the record in Wealthfolio. wf-sync does not read it. */
 	metadata?: Record<string, unknown>;
 }
 

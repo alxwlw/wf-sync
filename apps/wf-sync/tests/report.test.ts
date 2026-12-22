@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
 import { type ReportSource, spendingReport } from '../src/report.ts';
+import type { Money } from '../src/sdk.ts';
+import { toActivity } from '../src/wealthfolio.ts';
+import { storedActivity } from './engine-fakes.ts';
 import { tableCells } from './helpers.ts';
 
 const NOW = new Date('2026-03-15T12:00:00Z');
@@ -16,16 +19,25 @@ const charge = (
 	date: string,
 	amount: string,
 	currency: string,
-	operationAmount?: string,
-	operationCurrency?: string,
-) => ({
-	activityType: 'WITHDRAWAL',
-	activityDate: `${date}T10:00:00+00:00`,
-	amount,
-	currency,
-	metadata: operationAmount ? { operationAmount, operationCurrency } : null,
-	assignments: [{ taxonomyId: 'spending_categories', categoryId }],
-});
+	original?: Money,
+) => {
+	const operation = {
+		id: 'a',
+		time: new Date(`${date}T10:00:00Z`),
+		amount: `-${amount}`,
+		currency,
+		original,
+	};
+	const record = toActivity(
+		'acc1',
+		{ key: 'bank:card', currency },
+		{ kind: 'operation', operation },
+	);
+	return {
+		...storedActivity(record),
+		assignments: [{ taxonomyId: 'spending_categories', categoryId }],
+	};
+};
 
 function source(items: unknown[]): ReportSource & { requests: any[] } {
 	const requests: any[] = [];
@@ -43,10 +55,10 @@ describe('spending report', () => {
 	test('a row per vendor and currency, a column per month, totals per currency', async () => {
 		const table = await spendingReport(
 			source([
-				charge('cat_infra_github', '2026-01-10', '168', 'UAH', '-4', 'USD'),
-				charge('cat_infra_github', '2026-03-10', '170', 'UAH', '-4.5', 'USD'),
-				charge('cat_infra_vercel', '2026-03-02', '840', 'UAH', '-20', 'USD'),
-				charge('cat_infra_vercel', '2026-02-02', '500', 'UAH', '-500', 'UAH'),
+				charge('cat_infra_github', '2026-01-10', '168', 'UAH', { amount: '-4', currency: 'USD' }),
+				charge('cat_infra_github', '2026-03-10', '170', 'UAH', { amount: '-4.5', currency: 'USD' }),
+				charge('cat_infra_vercel', '2026-03-02', '840', 'UAH', { amount: '-20', currency: 'USD' }),
+				charge('cat_infra_vercel', '2026-02-02', '500', 'UAH', { amount: '-500', currency: 'UAH' }),
 			]),
 			'Infra',
 			NOW,
@@ -85,11 +97,26 @@ describe('spending report', () => {
 
 	test("a charge in the card's own currency shows what left the card", async () => {
 		const table = await spendingReport(
-			source([charge('cat_infra_github', '2026-03-01', '1010', 'UAH', '-1000', 'UAH')]),
+			source([
+				charge('cat_infra_github', '2026-03-01', '1010', 'UAH', {
+					amount: '-1000',
+					currency: 'UAH',
+				}),
+			]),
 			'Infra',
 			NOW,
 		);
 		expect(tableCells(table)[2]).toEqual(['GitHub', 'UAH', '1010.00', '1010.00']);
+	});
+
+	test("a foreign charge of zero stays in the vendor's currency", async () => {
+		const original = { amount: '0', currency: 'USD' };
+		const table = await spendingReport(
+			source([charge('cat_infra_github', '2026-03-01', '168', 'UAH', original)]),
+			'Infra',
+			NOW,
+		);
+		expect(tableCells(table)[2]).toEqual(['GitHub', 'USD', '0.00', '0.00']);
 	});
 
 	test('a charge filed on the parent itself gets a row under the parent name', async () => {

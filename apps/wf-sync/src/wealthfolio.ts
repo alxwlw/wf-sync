@@ -5,7 +5,7 @@ import { abs, type Dec, neg, sign } from './decimal.ts';
 import { HttpError, request } from './http.ts';
 import { arr, path, str } from './json.ts';
 import type { Logger } from './log.ts';
-import type { AccountData, SpendingRule } from './models.ts';
+import type { AccountData, Money, SpendingRule } from './models.ts';
 
 export interface WfAccount {
 	id: string;
@@ -62,6 +62,17 @@ const SEARCH_PAGES = 200;
 const CASH_IN = new Set(['CREDIT', 'DEPOSIT', 'TRANSFER_IN', 'INTEREST', 'DIVIDEND']);
 const CASH_OUT = new Set(['WITHDRAWAL', 'TRANSFER_OUT', 'FEE', 'TAX']);
 
+// Records already in Wealthfolio hold these names: never rename them.
+const ORIGINAL_AMOUNT = 'operationAmount';
+const ORIGINAL_CURRENCY = 'operationCurrency';
+
+/** The amount in the currency of the operation, as toActivity stored it. */
+export function originalOf(activity: unknown): Money | undefined {
+	const amount = str(path(activity, 'metadata', ORIGINAL_AMOUNT));
+	const currency = str(path(activity, 'metadata', ORIGINAL_CURRENCY));
+	return amount === undefined || currency === undefined ? undefined : { amount, currency };
+}
+
 /** The signed amount by which a stored activity moves cash: only a POSTED one of these types does. */
 function cashEffect(activity: unknown): Dec {
 	if (str(path(activity, 'status')) !== 'POSTED') return '0';
@@ -94,11 +105,17 @@ export function toActivity(
 
 	if (entry.kind === 'operation') {
 		const t = entry.operation;
-		const transfer = Boolean(t.metadata?.transfer);
+		const metadata = t.original
+			? {
+					...t.metadata,
+					[ORIGINAL_AMOUNT]: t.original.amount,
+					[ORIGINAL_CURRENCY]: t.original.currency,
+				}
+			: t.metadata;
 		const inflow = sign(t.amount) > 0;
 		return {
 			...record(t.id),
-			activityType: transfer
+			activityType: t.transfer
 				? inflow
 					? 'TRANSFER_IN'
 					: 'TRANSFER_OUT'
@@ -109,9 +126,8 @@ export function toActivity(
 			amount: abs(t.amount),
 			currency: t.currency || account.currency,
 			notes: t.description || undefined,
-			metadata: t.metadata ? JSON.stringify(t.metadata) : undefined,
-			sourceGroupId:
-				typeof t.metadata?.transferGroup === 'string' ? t.metadata.transferGroup : undefined,
+			metadata: metadata ? JSON.stringify(metadata) : undefined,
+			sourceGroupId: t.transfer?.group,
 		};
 	}
 
