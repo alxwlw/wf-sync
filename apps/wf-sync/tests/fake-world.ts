@@ -1,6 +1,8 @@
 /** A world of tables for the tests: no sockets, no waiting. */
 
-import type { ExchangeClient, ExchangeCredentials, World, WorldRequest } from '../src/world.ts';
+// `World` as a plugin gets it: from the SDK.
+import type { World } from '../src/sdk.ts';
+import type { ExchangeClient, ExchangeCredentials, WorldRequest } from '../src/world.ts';
 
 /** The clock every fake world starts at. */
 export const NOW = new Date('2028-01-15T12:00:00Z');

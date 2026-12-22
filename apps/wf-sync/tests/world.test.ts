@@ -43,7 +43,7 @@ describe('the real world', () => {
 		const silent = await realWorld.fetch(at('/silent'), get).catch((e: Error) => e.name);
 		expect(silent).toBe('TimeoutError');
 
-		const res = await realWorld.fetch(at('/stall'), get);
+		const res = await realWorld.fetch(at('/stall'), { ...get, timeoutMs: 1000 });
 		expect(res.status).toBe(200);
 		const body = await res.text().catch((e: Error) => e.name);
 		expect(body).toBe('TimeoutError');
