@@ -204,10 +204,8 @@ describe('state commits', () => {
 	test('a market quote older than four days is warned about, with its time', async () => {
 		const { cfg, state } = own('stale');
 		state.assets.OLD = { id: 'old', mode: 'MARKET', createdAt: 0 };
-		state.assets.EDGE = { id: 'edge', mode: 'MARKET', createdAt: 0 };
 		const fourDaysAgo = NOW.getTime() - 4 * 86_400_000;
 		wf.quotes.set('old', new Date(fourDaysAgo - 1));
-		wf.quotes.set('edge', new Date(fourDaysAgo));
 		const warn = spyOn(log, 'warn');
 
 		try {

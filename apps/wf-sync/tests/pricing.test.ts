@@ -1,9 +1,17 @@
-/** Which source gives a position its price, and in what order they are asked. */
+/** The price rules: which source prices a position, what an account holds, and what becomes of quotes. */
 
 import { describe, expect, test } from 'bun:test';
 
 import { HoldingsSnapshot, type Position } from '../src/models.ts';
-import { type PricingRules, valueHoldings } from '../src/pricing.ts';
+import {
+	awaitingReview,
+	manualQuotes,
+	newAssetMode,
+	type PricingRules,
+	reviewQuotes,
+	valueHoldings,
+} from '../src/pricing.ts';
+import type { AssetState } from '../src/state.ts';
 import { TablePrices } from './table-prices.ts';
 
 interface World {
@@ -267,5 +275,99 @@ describe('what an account holds', () => {
 		const before = structuredClone(passed);
 		await value(passed);
 		expect(passed).toEqual(before);
+	});
+});
+
+describe('quote mode and quote terms', () => {
+	const now = new Date('2030-03-10T08:30:00Z');
+	const HOUR = 3_600_000;
+	const DAY = 24 * HOUR;
+	const ago = (ms: number) => new Date(now.getTime() - ms);
+	const market = (id: string): AssetState => ({ id, mode: 'MARKET', createdAt: 0 });
+
+	test('a MARKET asset is reviewed once it has waited longer than six hours', () => {
+		const assets: Record<string, AssetState> = {
+			OLDER: { id: 'older', mode: 'MARKET', createdAt: now.getTime() - 7 * HOUR },
+			EDGE: { id: 'edge', mode: 'MARKET', createdAt: now.getTime() - 6 * HOUR },
+			DUE: { id: 'due', mode: 'MARKET', createdAt: now.getTime() - 6 * HOUR - 1 },
+			MINE: { id: 'mine', mode: 'MANUAL', createdAt: 0 },
+			BARE: { id: 'bare', mode: 'MARKET' },
+		};
+
+		const due = awaitingReview(assets, now);
+
+		expect(due).toEqual([
+			['OLDER', assets.OLDER!],
+			['DUE', assets.DUE!],
+			['BARE', assets.BARE!],
+		]);
+	});
+
+	test('an asset that never had a quote is to be switched, a quoted one is not', () => {
+		const silent = market('silent');
+
+		const found = reviewQuotes(
+			[
+				['SILENT', silent],
+				['QUOTED', market('quoted')],
+			],
+			new Map([['quoted', ago(HOUR)]]),
+			now,
+		);
+
+		expect(found).toEqual([{ kind: 'never-quoted', symbol: 'SILENT', asset: silent }]);
+		expect(found[0]?.kind === 'never-quoted' && found[0].asset).toBe(silent);
+	});
+
+	test('a quote is stale after four days, not at four days', () => {
+		const last = ago(4 * DAY + 1);
+
+		const found = reviewQuotes(
+			[
+				['EDGE', market('edge')],
+				['OLD', market('old')],
+			],
+			new Map([
+				['edge', ago(4 * DAY)],
+				['old', last],
+			]),
+			now,
+		);
+
+		expect(found).toEqual([{ kind: 'stale', symbol: 'OLD', last }]);
+	});
+
+	test('a quote with an unreadable time is a quote, and never stale', () => {
+		const found = reviewQuotes([['ODD', market('odd')]], new Map([['odd', new Date(NaN)]]), now);
+
+		expect(found).toEqual([]);
+	});
+
+	test('a coin in manual_symbols starts as MANUAL, any other as MARKET', () => {
+		const rules: PricingRules = {
+			minValueUsd: 1,
+			stablecoinsAsCash: true,
+			pricing: { manualSymbols: ['WBT'], exchanges: [] },
+		};
+
+		expect(newAssetMode('WBT', rules)).toBe('MANUAL');
+		expect(newAssetMode('BTC', rules)).toBe('MARKET');
+	});
+
+	test('wf-sync quotes MANUAL assets only, and only those it has a price for', () => {
+		const quotes = manualQuotes(
+			new Map([
+				['AAA', 2],
+				['BBB', 3],
+				['NEW', 4],
+			]),
+			{
+				AAA: { id: 'a', mode: 'MANUAL' },
+				BBB: market('b'),
+				CCC: { id: 'c', mode: 'MANUAL' },
+			},
+		);
+
+		expect(quotes).toEqual([{ symbol: 'AAA', assetId: 'a', usd: 2 }]);
 	});
 });

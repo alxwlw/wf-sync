@@ -176,19 +176,6 @@ describe('what Wealthfolio already holds', () => {
 		expect(wf.coins.map((a) => a.id)).toEqual(['kept']);
 	});
 
-	test('a last quote with an unreadable time leaves the asset to Wealthfolio', async () => {
-		const state = new State(file('odd'));
-		state.assets.ODD = { id: 'odd', mode: 'MARKET', createdAt: 0 };
-		wf.quotes.set('odd', new Date(NaN));
-
-		const summary = await new SyncEngine(config, state, wf, new TablePrices(), log).run([]);
-
-		expect(summary.failed).toEqual([]);
-		expect(wf.calls.filter((c) => c === 'lastQuotes')).toHaveLength(1);
-		expect(state.assets.ODD?.mode).toBe('MARKET');
-		expect(wf.calls).not.toContain('setQuoteMode');
-	});
-
 	test('settings that cannot be read only warn: the accounts are still written', async () => {
 		wf.settingsFail = true;
 		const warn = spyOn(log, 'warn');

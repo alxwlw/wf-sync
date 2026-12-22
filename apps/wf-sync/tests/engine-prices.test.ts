@@ -67,18 +67,6 @@ describe('prices in a pass', () => {
 	};
 	const coin = (symbol: string) => wf.coins.find((c) => c.symbol === symbol)!;
 
-	test('a MARKET asset waits six hours for its first quote', async () => {
-		known('EDGE', 6 * HOUR);
-		known('DUE', 6 * HOUR + 1);
-
-		await pass();
-
-		expect(state.assets.EDGE!.mode).toBe('MARKET');
-		expect(coin('EDGE').mode).toBe('MARKET');
-		expect(state.assets.DUE!.mode).toBe('MANUAL');
-		expect(coin('DUE').mode).toBe('MANUAL');
-	});
-
 	test('a coin in manual_symbols is created as MANUAL and quoted in the same pass', async () => {
 		config.pricing = { manualSymbols: ['WBT'], exchanges: [] };
 

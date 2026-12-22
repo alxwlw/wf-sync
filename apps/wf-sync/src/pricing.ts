@@ -1,7 +1,8 @@
 /**
- * What each holdings snapshot is worth: USD prices for its positions, then stablecoins and
- * dust. The prices also serve assets Wealthfolio can't price itself (MANUAL quote mode), and
- * come in through `PriceSource`.
+ * The price rules. What each holdings snapshot is worth: USD prices for its positions, then
+ * stablecoins and dust. The prices also serve assets Wealthfolio can't price itself (MANUAL quote
+ * mode), and come in through `PriceSource`. Which assets those are, and when a market quote is
+ * missing or stale, is decided here too.
  *
  * Order: USD stablecoins = 1 → the source's own price → DefiLlama by coin id / contract
  * → public exchange tickers on the holding's own exchange, then others.
@@ -9,8 +10,17 @@
 
 import type { Config } from './config.ts';
 import { type Dec, isZero, toNumber } from './decimal.ts';
-import { HoldingsSnapshot, type Position } from './models.ts';
+import { HoldingsSnapshot, type Position, type QuoteMode } from './models.ts';
+import type { AssetState } from './state.ts';
 import { isUsdStable } from './symbols.ts';
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+/** A new MARKET asset gets this long to receive its first market quote. */
+export const FIRST_QUOTE_WAIT_MS = 6 * HOUR_MS;
+/** A market quote older than this is reported. The asset stays with Wealthfolio: a provider outage is not a reason to switch. */
+export const STALE_QUOTE_MS = 4 * DAY_MS;
 
 /** USD prices as the outside world gives them. Neither call fails: what could not be read is logged and left out. */
 export interface PriceSource {
@@ -59,6 +69,48 @@ export async function valueHoldings(
 		return { ...account, totalUsd: valueUsd(account.holdings, prices) };
 	});
 	return { snapshots: valued, prices };
+}
+
+export function newAssetMode(symbol: string, rules: PricingRules): QuoteMode {
+	return rules.pricing.manualSymbols.includes(symbol) ? 'MANUAL' : 'MARKET';
+}
+
+/** MARKET assets that have waited long enough for a missing quote to mean something. */
+export function awaitingReview(
+	assets: Record<string, AssetState>,
+	now: Date,
+): [symbol: string, asset: AssetState][] {
+	return Object.entries(assets).filter(
+		([, a]) => a.mode === 'MARKET' && now.getTime() - (a.createdAt ?? 0) > FIRST_QUOTE_WAIT_MS,
+	);
+}
+
+export type QuoteFinding =
+	| { kind: 'never-quoted'; symbol: string; asset: AssetState }
+	| { kind: 'stale'; symbol: string; last: Date };
+
+export function reviewQuotes(
+	due: [symbol: string, asset: AssetState][],
+	lastQuotes: Map<string, Date>,
+	now: Date,
+): QuoteFinding[] {
+	return due.flatMap(([symbol, asset]): QuoteFinding[] => {
+		const last = lastQuotes.get(asset.id);
+		if (!last) return [{ kind: 'never-quoted', symbol, asset }];
+		// An unreadable time is NaN: never stale.
+		return now.getTime() - last.getTime() > STALE_QUOTE_MS ? [{ kind: 'stale', symbol, last }] : [];
+	});
+}
+
+/** The quotes wf-sync writes itself. */
+export function manualQuotes(
+	prices: Map<string, number>,
+	assets: Record<string, AssetState>,
+): { symbol: string; assetId: string; usd: number }[] {
+	return [...prices].flatMap(([symbol, usd]) => {
+		const asset = assets[symbol];
+		return asset?.mode === 'MANUAL' ? [{ symbol, assetId: asset.id, usd }] : [];
+	});
 }
 
 /** The price of each position that has one. Each exchange is asked at most once, and only when its turn comes. */

@@ -10,8 +10,16 @@ import { type Connector, resolveConnector } from './connectors/base.ts';
 import type { Dec } from './decimal.ts';
 import { errorMessage } from './json.ts';
 import type { Logger } from './log.ts';
-import { type AccountData, type QuoteMode, trackingMode } from './models.ts';
-import { type PriceSource, type ValuedSnapshot, valueHoldings } from './pricing.ts';
+import { type AccountData, trackingMode } from './models.ts';
+import {
+	awaitingReview,
+	manualQuotes,
+	newAssetMode,
+	type PriceSource,
+	reviewQuotes,
+	type ValuedSnapshot,
+	valueHoldings,
+} from './pricing.ts';
 import type { AssetState, State } from './state.ts';
 import {
 	AlreadyRecorded,
@@ -28,9 +36,6 @@ export interface RunSummary {
 	activities: number;
 	totalUsd: number;
 }
-
-const DAY_MS = 86_400_000;
-const STALE_QUOTE_DAYS = 4;
 
 /**
  * Plugins are loaded without a type check, so one can return an account of both kinds, and its
@@ -177,11 +182,9 @@ export class SyncEngine {
 		}
 
 		// 4. prices: push our quotes for MANUAL assets, ask Wealthfolio to refresh MARKET ones
-		for (const [symbol, usd] of valuation.prices) {
-			const asset = this.state.assets[symbol];
-			if (asset?.mode !== 'MANUAL') continue;
+		for (const { symbol, assetId, usd } of manualQuotes(valuation.prices, this.state.assets)) {
 			try {
-				await this.wf.putQuote(asset.id, usd, today);
+				await this.wf.putQuote(assetId, usd, today);
 			} catch (e) {
 				this.log.warn(`Could not save manual quote for ${symbol}: ${errorMessage(e)}`);
 			}
@@ -269,9 +272,7 @@ export class SyncEngine {
 			this.state.assets[symbol] = s;
 			return s;
 		}
-		const mode: QuoteMode = this.config.pricing.manualSymbols.includes(symbol)
-			? 'MANUAL'
-			: 'MARKET';
+		const mode = newAssetMode(symbol, this.config);
 		const created = await this.wf.createAsset(symbol, name, mode);
 		this.wfAssets.push(created);
 		const s: AssetState = { id: created.id, mode, createdAt: Date.now() };
@@ -299,32 +300,28 @@ export class SyncEngine {
 	 * quotes and merely went stale (provider outage, server down) is left alone.
 	 */
 	private async auditMarketAssets(): Promise<void> {
-		const market = Object.entries(this.state.assets).filter(
-			([, a]) => a.mode === 'MARKET' && Date.now() - (a.createdAt ?? 0) > 6 * 3600_000,
-		);
-		if (!market.length) return;
+		const now = new Date();
+		const due = awaitingReview(this.state.assets, now);
+		if (!due.length) return;
 		let quotes: Map<string, Date>;
 		try {
-			quotes = await this.wf.lastQuotes(market.map(([, a]) => a.id));
+			quotes = await this.wf.lastQuotes(due.map(([, a]) => a.id));
 		} catch (e) {
 			this.log.warn(`Could not read latest quotes: ${errorMessage(e)}`);
 			return;
 		}
 		let switched = false;
-		for (const [symbol, a] of market) {
-			const last = quotes.get(a.id);
-			if (last) {
-				// An unreadable time is NaN: never stale, so toISOString() is not reached with it.
-				if (Date.now() - last.getTime() > STALE_QUOTE_DAYS * DAY_MS) {
-					this.log.warn(
-						`${symbol}: last market quote is from ${last.toISOString()}; check Wealthfolio market data`,
-					);
-				}
+		for (const finding of reviewQuotes(due, quotes, now)) {
+			const { symbol } = finding;
+			if (finding.kind === 'stale') {
+				this.log.warn(
+					`${symbol}: last market quote is from ${finding.last.toISOString()}; check Wealthfolio market data`,
+				);
 				continue;
 			}
 			try {
-				await this.wf.setQuoteMode(a.id, 'MANUAL');
-				a.mode = 'MANUAL';
+				await this.wf.setQuoteMode(finding.asset.id, 'MANUAL');
+				finding.asset.mode = 'MANUAL';
 				switched = true;
 				this.log.info(
 					`${symbol}: no market quotes from Wealthfolio providers — switched to wf-sync prices (MANUAL)`,
