@@ -15,6 +15,7 @@ import { HoldingsSnapshot } from '../src/models.ts';
 import { spendingReport } from '../src/report.ts';
 import { State } from '../src/state.ts';
 import { WealthfolioClient } from '../src/wealthfolio-http.ts';
+import { realWorld } from '../src/world-real.ts';
 import { CategorizingConnector, makeConfig, StaticConnector } from './engine-fakes.ts';
 import { NOW } from './fake-world.ts';
 import { ctx } from './helpers.ts';
@@ -120,7 +121,7 @@ describe('requests to Wealthfolio', () => {
 			},
 		];
 
-		const client = new WealthfolioClient(wf.url, 'pw', createLogger('test'));
+		const client = new WealthfolioClient(wf.url, 'pw', realWorld, createLogger('test'));
 		const summary = await new SyncEngine(
 			config,
 			state,

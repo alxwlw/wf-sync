@@ -16,6 +16,7 @@ import { createLogger } from '../src/log.ts';
 import { spendingReport } from '../src/report.ts';
 import { State } from '../src/state.ts';
 import { WealthfolioClient } from '../src/wealthfolio-http.ts';
+import { realWorld } from '../src/world-real.ts';
 import { makeConfig } from './engine-fakes.ts';
 import { NOW } from './fake-world.ts';
 import { ctx, json, mockServer, tableCells } from './helpers.ts';
@@ -92,7 +93,7 @@ describe('monobank statement to spending report', () => {
 		const config = makeConfig(dir);
 		const state = new State(config.stateFile);
 		const log = createLogger('test');
-		const client = new WealthfolioClient(wf.url, 'pw', log);
+		const client = new WealthfolioClient(wf.url, 'pw', realWorld, log);
 		const connector = new MonobankConnector(
 			'bank',
 			'monobank',

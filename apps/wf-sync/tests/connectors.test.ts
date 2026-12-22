@@ -1,4 +1,7 @@
 import { afterAll, describe, expect, spyOn, test } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { resolveConnector } from '../src/connectors/base.ts';
 import { BitcoinConnector } from '../src/connectors/bitcoin.ts';
@@ -7,6 +10,7 @@ import { MCC_RULES, mccTag } from '../src/connectors/mcc.ts';
 import { MonobankConnector } from '../src/connectors/monobank.ts';
 import { TronConnector } from '../src/connectors/tron.ts';
 import { ZerionConnector } from '../src/connectors/zerion.ts';
+import { FakeWorld, fakeServer, NOW } from './fake-world.ts';
 import { ctx, json, mockServer } from './helpers.ts';
 
 // ---------------------------------------------------------------- exchanges
@@ -848,6 +852,61 @@ describe('mcc rules', () => {
 });
 
 // ---------------------------------------------------------------- plugins
+
+test('a plugin outside the repo reaches the network through the same world', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'wf-sync-plugin-'));
+	writeFileSync(
+		join(dir, 'remote-bank.ts'),
+		`import { Connector, HoldingsSnapshot, type AccountData } from 'wf-sync';
+
+export default class RemoteBank extends Connector {
+	async fetch(): Promise<AccountData[]> {
+		const { balance } = await this.http<{ balance: number }>('https://bank.example/balance');
+		await this.sleep(2000);
+		const raw = await this.request('https://bank.example/currency');
+		const currency = await raw.text();
+		const snap = new HoldingsSnapshot();
+		snap.addCash(currency, String(balance));
+		const name = this.now().toISOString();
+		return [{ key: this.id, name, currency, accountType: 'CASH', holdings: snap }];
+	}
+}
+`,
+	);
+	const bank = fakeServer((_req, url) =>
+		url.pathname === '/balance' ? json({ balance: 17 }) : new Response('PLN'),
+	);
+	const world = new FakeWorld({ servers: { 'bank.example': bank } });
+	try {
+		const Cls = await resolveConnector('./remote-bank.ts', dir);
+		const c = new Cls('remote', './remote-bank.ts', undefined, {}, ctx({}, world));
+
+		const [acc] = await c.fetch();
+
+		expect(acc!.holdings!.cash).toEqual({ PLN: '17' });
+		expect(acc!.name).toBe(new Date(NOW.getTime() + 2000).toISOString());
+		expect(world.waits).toEqual([2000]);
+		expect(bank.calls.map((x) => x.path)).toEqual(['/balance', '/currency']);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('the SDK gives no way around the world', async () => {
+	expect(Object.keys(await import('../src/sdk.ts')).sort()).toEqual([
+		'Connector',
+		'HoldingsSnapshot',
+		'HttpError',
+		'abs',
+		'add',
+		'cmp',
+		'fromUnits',
+		'isZero',
+		'neg',
+		'sub',
+		'toNumber',
+	]);
+});
 
 test('plugin loading by path', async () => {
 	const Cls = await resolveConnector('./example-bank.ts', `${import.meta.dir}/../plugins`);

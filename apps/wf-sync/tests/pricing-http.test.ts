@@ -8,6 +8,7 @@ import type { Logger } from '../src/log.ts';
 import { HoldingsSnapshot, type Position } from '../src/models.ts';
 import { valueHoldings } from '../src/pricing.ts';
 import { MarketPrices } from '../src/pricing-http.ts';
+import { realWorld } from '../src/world-real.ts';
 import { json, mockServer } from './helpers.ts';
 
 /** A ticker as ccxt shapes it, the fields a price can come from. */
@@ -79,7 +80,7 @@ function market(world: World) {
 			return super.tickers(exchange);
 		}
 	}
-	return { prices: new Faked(log), warnings, requests, asked };
+	return { prices: new Faked(realWorld, log), warnings, requests, asked };
 }
 
 const held = (symbol: string): Position => ({ symbol, quantity: '1' });

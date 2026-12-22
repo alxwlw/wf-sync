@@ -232,8 +232,9 @@ connectors:
 ```
 
 `import … from 'wf-sync'` works from any folder: wf-sync registers the module before loading plugins. It
-exports `Connector`, `HoldingsSnapshot`, decimal helpers (`add`, `fromUnits`, …) and
-`requestJson`. Return a snapshot (`holdings`: positions + cash) or operations (`transactions` +
+exports `Connector`, `HoldingsSnapshot` and decimal helpers (`add`, `fromUnits`, …). A connector reaches the
+network with `this.http` (JSON) or `this.request` (the response as it is), reads the time with `this.now()` and
+pauses with `this.sleep(ms)`: in a test it gets another `ctx.world`, and nothing goes out. Return a snapshot (`holdings`: positions + cash) or operations (`transactions` +
 `currentBalance`), never both: that is an error of the connector, and nothing of it is written on that
 pass. The engine does accounts, assets, prices, dedupe, opening balance and reconciliation.
 `this.stored(key, init)` is persistent per-connector state (cursors); `onSynced()` runs after a successful
@@ -283,6 +284,8 @@ Wealthfolio server.
 ```text
 src/
   cli.ts            run / daemon / dry-run / check
+  world.ts          the network, the clock, pauses and exchanges, as one interface
+  world-real.ts     the real one; a test passes its own
   engine.ts         one sync pass
   book.ts           what to write and what the balance becomes
   state.ts          the state file

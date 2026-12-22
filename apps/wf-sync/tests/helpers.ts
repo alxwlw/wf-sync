@@ -1,10 +1,12 @@
 import type { ConnectorContext } from '../src/connectors/base.ts';
 import { createLogger, setLevel } from '../src/log.ts';
+import { realWorld } from '../src/world-real.ts';
+import type { World } from '../src/world.ts';
 
 setLevel((process.env.LOG_LEVEL as any) ?? 'error');
 
-export function ctx(state: Record<string, any> = {}): ConnectorContext {
-	return { state, log: createLogger('test'), saveState: () => {} };
+export function ctx(state: Record<string, any> = {}, world: World = realWorld): ConnectorContext {
+	return { state, world, log: createLogger('test'), saveState: () => {} };
 }
 
 export type Handler = (req: Request, url: URL) => Response | Promise<Response>;

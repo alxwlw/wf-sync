@@ -29,6 +29,7 @@ import {
 	type StoredPosition,
 	type Wealthfolio,
 } from './wealthfolio.ts';
+import type { World } from './world.ts';
 
 export interface RunSummary {
 	ok: string[];
@@ -62,6 +63,7 @@ export interface BuiltConnectors {
 export async function buildConnectors(
 	config: Config,
 	state: State,
+	world: World,
 	log: Logger,
 ): Promise<BuiltConnectors> {
 	const out: BuiltConnectors = { connectors: [], failed: [] };
@@ -73,6 +75,7 @@ export async function buildConnectors(
 					state: state.connector(c.id),
 					log: log.child(c.id),
 					saveState: () => state.save(),
+					world,
 				}),
 			);
 		} catch (e) {

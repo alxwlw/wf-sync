@@ -23,6 +23,7 @@ import {
 	type StoredPosition,
 	type Wealthfolio,
 } from './wealthfolio.ts';
+import type { World } from './world.ts';
 
 interface WfAccount {
 	id: string;
@@ -193,6 +194,7 @@ export class WealthfolioClient implements Wealthfolio {
 	constructor(
 		readonly baseUrl: string,
 		private readonly password: string | undefined,
+		private readonly world: Pick<World, 'fetch' | 'sleep' | 'now'>,
 		private readonly log: Logger,
 	) {}
 
@@ -204,7 +206,7 @@ export class WealthfolioClient implements Wealthfolio {
 			this.log.debug(`No password configured; auth status: ${JSON.stringify(status)}`);
 			return;
 		}
-		const res = await request(`${this.baseUrl}/api/v1/auth/login`, {
+		const res = await request(this.world, `${this.baseUrl}/api/v1/auth/login`, {
 			method: 'POST',
 			json: { password: this.password },
 			retries: 0,
@@ -234,7 +236,7 @@ export class WealthfolioClient implements Wealthfolio {
 	): Promise<T> {
 		const headers: Record<string, string> = {};
 		if (this.token) headers.authorization = `Bearer ${this.token}`;
-		const res = await request(`${this.baseUrl}/api/v1${path}`, {
+		const res = await request(this.world, `${this.baseUrl}/api/v1${path}`, {
 			method,
 			json,
 			headers,

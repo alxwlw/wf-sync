@@ -7,6 +7,7 @@ import { createLogger } from '../src/log.ts';
 import { type CashTransaction, HoldingsSnapshot } from '../src/models.ts';
 import { WealthfolioClient } from '../src/wealthfolio-http.ts';
 import { AlreadyRecorded, type Category, type Wealthfolio } from '../src/wealthfolio.ts';
+import { realWorld } from '../src/world-real.ts';
 import { MemoryWealthfolio } from './memory-wealthfolio.ts';
 import { fakeWealthfolio } from './wealthfolio-server.ts';
 
@@ -43,7 +44,7 @@ function openMemory(): Opened {
 function openHttp(): Opened {
 	const server = fakeWealthfolio();
 	return {
-		wf: new WealthfolioClient(server.url, 'pw', createLogger('test')),
+		wf: new WealthfolioClient(server.url, 'pw', realWorld, createLogger('test')),
 		seed(given) {
 			const { db } = server;
 			for (const c of given.categories ?? [])

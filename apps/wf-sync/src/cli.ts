@@ -13,13 +13,13 @@ import { parseArgs } from 'node:util';
 
 import { loadConfig } from './config.ts';
 import { buildConnectors, type RunSummary, SyncEngine } from './engine.ts';
-import { sleep } from './http.ts';
 import { errorMessage } from './json.ts';
 import { createLogger, setLevel } from './log.ts';
 import { MarketPrices } from './pricing-http.ts';
 import { spendingReport } from './report.ts';
 import { State } from './state.ts';
 import { WealthfolioClient } from './wealthfolio-http.ts';
+import { realWorld } from './world-real.ts';
 
 const USAGE = `Usage: wf-sync <run|daemon|dry-run|check|report <category>> [--config path] [--verbose]`;
 
@@ -46,9 +46,10 @@ async function main(): Promise<number> {
 	const wf = new WealthfolioClient(
 		config.wealthfolioUrl,
 		config.wealthfolioPassword,
+		realWorld,
 		log.child('wealthfolio'),
 	);
-	const prices = new MarketPrices(log.child('prices'));
+	const prices = new MarketPrices(realWorld, log.child('prices'));
 
 	switch (command) {
 		case 'check':
@@ -65,7 +66,7 @@ async function main(): Promise<number> {
 		}
 		case 'dry-run': {
 			const engine = new SyncEngine(config, state, wf, prices, log);
-			const built = await buildConnectors(config, state, log);
+			const built = await buildConnectors(config, state, realWorld, log);
 			const summary = await engine.run(built.connectors, { dryRun: true });
 			summary.failed.unshift(...built.failed);
 			report(summary, log);
@@ -95,7 +96,7 @@ async function main(): Promise<number> {
 					log.error(`Run failed: ${errorMessage(e)}`);
 				}
 				const waitMs = Math.max(10_000, config.intervalMinutes * 60_000 - (Date.now() - started));
-				for (let t = 0; t < waitMs && !stopped(); t += 1000) await sleep(1000);
+				for (let t = 0; t < waitMs && !stopped(); t += 1000) await realWorld.sleep(1000);
 			}
 			return 0;
 		}
@@ -106,7 +107,7 @@ async function main(): Promise<number> {
 
 	async function runOnce(): Promise<RunSummary> {
 		const engine = new SyncEngine(config, state, wf, prices, log);
-		const built = await buildConnectors(config, state, log);
+		const built = await buildConnectors(config, state, realWorld, log);
 		const summary = await engine.run(built.connectors);
 		summary.failed.unshift(...built.failed);
 		report(summary, log);
@@ -123,7 +124,7 @@ async function main(): Promise<number> {
 			failed++;
 			log.error(`Wealthfolio: ${errorMessage(e)}`);
 		}
-		const built = await buildConnectors(config, state, log);
+		const built = await buildConnectors(config, state, realWorld, log);
 		failed += built.failed.length;
 		for (const c of built.connectors) {
 			try {

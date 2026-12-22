@@ -6,12 +6,16 @@ import { requestJson } from './http.ts';
 import { errorMessage, num, obj, path } from './json.ts';
 import type { Logger } from './log.ts';
 import type { CoinPrice, PriceSource } from './pricing.ts';
+import type { World } from './world.ts';
 
 const LLAMA = 'https://coins.llama.fi/prices/current';
 
 /** Nothing is remembered between calls: the daemon keeps one instance, and its prices would freeze. */
 export class MarketPrices implements PriceSource {
-	constructor(private readonly log: Logger) {}
+	constructor(
+		private readonly world: Pick<World, 'fetch' | 'sleep' | 'exchange'>,
+		private readonly log: Logger,
+	) {}
 
 	async coins(ids: string[]): Promise<Map<string, CoinPrice>> {
 		const out = new Map<string, CoinPrice>();
@@ -19,6 +23,7 @@ export class MarketPrices implements PriceSource {
 			const chunk = ids.slice(i, i + 80);
 			try {
 				const res = await requestJson(
+					this.world,
 					`${process.env.WF_SYNC_LLAMA_URL ?? LLAMA}/${chunk.join(',')}?searchWidth=6h`,
 				);
 				const coins = obj(path(res, 'coins'));

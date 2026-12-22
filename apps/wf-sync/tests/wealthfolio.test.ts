@@ -6,6 +6,7 @@ import { createLogger } from '../src/log.ts';
 import type { AccountData, CashTransaction } from '../src/models.ts';
 import { chargeOf, originalOf, toActivity, WealthfolioClient } from '../src/wealthfolio-http.ts';
 import { AlreadyRecorded } from '../src/wealthfolio.ts';
+import { realWorld } from '../src/world-real.ts';
 import { type Handler, json, mockServer } from './helpers.ts';
 import { storedActivity } from './wealthfolio-server.ts';
 
@@ -210,7 +211,7 @@ describe('heldEntries', () => {
 	afterAll(() => {
 		server.stop();
 	});
-	const client = new WealthfolioClient(server.url, undefined, createLogger('test'));
+	const client = new WealthfolioClient(server.url, undefined, realWorld, createLogger('test'));
 	const row = (idempotencyKey: string | null, extra: Record<string, unknown> = {}) => ({
 		idempotencyKey,
 		activityType: 'DEPOSIT',
@@ -313,7 +314,7 @@ describe('the HTTP client', () => {
 	const sent = () => server.calls.slice(from).map((c) => `${c.method} ${c.path.slice(7)}`);
 	const bodies = () => server.calls.slice(from).map((c) => c.body);
 	const client = (password?: string) =>
-		new WealthfolioClient(server.url, password, createLogger('test'));
+		new WealthfolioClient(server.url, password, realWorld, createLogger('test'));
 	const answer = (data: unknown, status = 200) => {
 		handler = () => json(data, status);
 	};

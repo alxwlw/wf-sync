@@ -30,10 +30,11 @@
 
 import { isAbsolute, resolve } from 'node:path';
 
-import { requestJson, type RequestOptions } from '../http.ts';
+import { request, requestJson, type RequestOptions } from '../http.ts';
 import { path, str } from '../json.ts';
 import type { Logger } from '../log.ts';
 import type { AccountData, SpendingRule } from '../models.ts';
+import type { World } from '../world.ts';
 
 export interface ConnectorContext {
 	/**
@@ -47,6 +48,8 @@ export interface ConnectorContext {
 	 * or a value that has to survive a restart in the middle of a pass.
 	 */
 	saveState: () => void;
+	/** The network, the clock and the pauses: a test hands the connector another one. */
+	world: World;
 }
 
 export abstract class Connector {
@@ -90,7 +93,20 @@ export abstract class Connector {
 
 	/** JSON HTTP helper with retries. */
 	http<T = unknown>(url: string, opts?: RequestOptions): Promise<T> {
-		return requestJson<T>(url, opts);
+		return requestJson<T>(this.ctx.world, url, opts);
+	}
+
+	/** The response as it is, any status, after the same retries. */
+	request(url: string, opts?: RequestOptions): Promise<Response> {
+		return request(this.ctx.world, url, opts);
+	}
+
+	now(): Date {
+		return this.ctx.world.now();
+	}
+
+	sleep(ms: number): Promise<void> {
+		return this.ctx.world.sleep(ms);
 	}
 
 	/** Called once to validate credentials/config; nothing goes to Wealthfolio. */

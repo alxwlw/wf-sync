@@ -17,7 +17,7 @@
  */
 
 import { fromUnits } from '../decimal.ts';
-import { HttpError, request, sleep } from '../http.ts';
+import { HttpError } from '../http.ts';
 import { num } from '../json.ts';
 import {
 	type AccountData,
@@ -118,12 +118,12 @@ export class MonobankConnector extends Connector {
 		const wait = last + this.minInterval - Date.now();
 		if (wait > 0) {
 			this.log.debug(`rate limit: waiting ${Math.ceil(wait / 1000)}s`);
-			await sleep(wait);
+			await this.sleep(wait);
 		}
 		for (let attempt = 0; ; attempt++) {
 			this.ctx.state.lastCallAt = Date.now();
 			this.ctx.saveState();
-			const res = await request(`${this.apiBase}${path}`, {
+			const res = await this.request(`${this.apiBase}${path}`, {
 				headers: { 'X-Token': this.opt('token') },
 				retries: 1,
 				retryOn429: false,
@@ -131,7 +131,7 @@ export class MonobankConnector extends Connector {
 			const text = await res.text();
 			if (res.status === 429 && attempt < 2) {
 				this.log.warn('Monobank 429 (too many requests), retrying after the rate-limit interval');
-				await sleep(this.minInterval);
+				await this.sleep(this.minInterval);
 				continue;
 			}
 			if (!res.ok) throw new HttpError(res.status, text, `${this.apiBase}${path}`);
