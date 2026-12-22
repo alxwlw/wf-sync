@@ -130,16 +130,39 @@ describe('prices in a pass', () => {
 		expect(warnings).toEqual([]);
 	});
 
-	test('stablecoins stay coins when stablecoins_as_cash is off', async () => {
-		config.stablecoinsAsCash = false;
+	test('each account is written with its own valued holdings, dust is only logged', async () => {
+		const debug: string[] = [];
+		const c = new StaticConnector('static', 'x', undefined, {}, ctx());
+		const first = account(
+			'First',
+			{ symbol: 'aaa', quantity: '3', priceUsd: 2 },
+			{ symbol: 'low', quantity: '0.1', priceUsd: 4 },
+		);
+		const bank: AccountData = {
+			key: 'Bank',
+			name: 'Bank',
+			currency: 'UAH',
+			accountType: 'CASH',
+			transactions: [],
+		};
+		const second = account('Second', { symbol: 'BBB', quantity: '5', priceUsd: 7 });
+		c.accounts = [first, bank, second];
+		const before = structuredClone(c.accounts);
 
-		const summary = await pass(account('Wallet', { symbol: 'USDT', quantity: '100' }));
+		const summary = await new SyncEngine(config, state, wf, new TablePrices(), {
+			...log,
+			debug: (m) => debug.push(m),
+		}).run([c]);
 
-		expect(wf.snapshots[0]!.positions).toEqual([
-			{ assetId: coin('USDT').id, symbol: 'USDT', quantity: '100' },
+		expect(wf.snapshots.map((s) => s.positions)).toEqual([
+			[{ assetId: coin('AAA').id, symbol: 'AAA', quantity: '3' }],
+			[{ assetId: coin('BBB').id, symbol: 'BBB', quantity: '5' }],
 		]);
-		expect(wf.snapshots[0]!.cash).toEqual({});
-		expect(summary.totalUsd).toBe(100);
+		expect(debug).toEqual(['First: dust 0.1 LOW (~$0.40) skipped']);
+		expect(summary.totalUsd).toBe(41);
+		expect(c.accounts).toEqual(before);
+		expect(c.accounts[0]).toBe(first);
+		expect(first.holdings!.positions).toHaveLength(2);
 	});
 
 	test('one coin in two accounts gets one quote, at the first price', async () => {

@@ -1,12 +1,15 @@
 /**
- * USD prices for positions, used for the dust filter and for assets Wealthfolio
- * can't price itself (MANUAL quote mode). The prices come in through `PriceSource`.
+ * What each holdings snapshot is worth: USD prices for its positions, then stablecoins and
+ * dust. The prices also serve assets Wealthfolio can't price itself (MANUAL quote mode), and
+ * come in through `PriceSource`.
  *
  * Order: USD stablecoins = 1 → the source's own price → DefiLlama by coin id / contract
  * → public exchange tickers on the holding's own exchange, then others.
  */
 
-import type { Position } from './models.ts';
+import type { Config } from './config.ts';
+import { type Dec, isZero, toNumber } from './decimal.ts';
+import { HoldingsSnapshot, type Position } from './models.ts';
 import { isUsdStable } from './symbols.ts';
 
 /** USD prices as the outside world gives them. Neither call fails: what could not be read is logged and left out. */
@@ -23,8 +26,43 @@ export interface CoinPrice {
 	confidence?: number;
 }
 
+export type PricingRules = Pick<Config, 'minValueUsd' | 'stablecoinsAsCash' | 'pricing'>;
+
+export interface ValuedSnapshot {
+	holdings: HoldingsSnapshot;
+	/** USD cash and priced positions; other currencies are not converted. */
+	totalUsd: number;
+	dust: { symbol: string; quantity: Dec; usd: number }[];
+	/** Symbols kept without a price. */
+	unpriced: string[];
+}
+
+export interface Valuation {
+	/** In the order given. */
+	snapshots: ValuedSnapshot[];
+	/** Symbol → USD: the first price found for it. Dust sets no price. */
+	prices: Map<string, number>;
+}
+
+/** What each account holds once stablecoins, dust and prices are settled. The snapshots passed in are not changed. */
+export async function valueHoldings(
+	snapshots: HoldingsSnapshot[],
+	source: PriceSource,
+	rules: PricingRules,
+): Promise<Valuation> {
+	const positions = snapshots.flatMap((s) => s.positions);
+	const found = await priceAll(positions, source, rules.pricing.exchanges);
+	const prices = new Map<string, number>(); // normalized symbol → usd
+	const valued = snapshots.map((s): ValuedSnapshot => {
+		const account = normalize(s, found, prices, rules);
+		// Counted now, with the prices known by this account.
+		return { ...account, totalUsd: valueUsd(account.holdings, prices) };
+	});
+	return { snapshots: valued, prices };
+}
+
 /** The price of each position that has one. Each exchange is asked at most once, and only when its turn comes. */
-export async function priceAll(
+async function priceAll(
 	positions: Position[],
 	source: PriceSource,
 	exchanges: string[],
@@ -71,4 +109,45 @@ export async function priceAll(
 		if (usd !== undefined) out.set(p, usd);
 	}
 	return out;
+}
+
+/** Stablecoins → USD cash (optional), drop dust. Adds the prices of the positions kept to `prices`. */
+function normalize(
+	src: HoldingsSnapshot,
+	found: Map<Position, number>,
+	prices: Map<string, number>,
+	rules: PricingRules,
+): Omit<ValuedSnapshot, 'totalUsd'> {
+	const holdings = new HoldingsSnapshot();
+	const dust: ValuedSnapshot['dust'] = [];
+	const unpriced: string[] = [];
+	for (const [ccy, amt] of Object.entries(src.cash)) if (!isZero(amt)) holdings.addCash(ccy, amt);
+
+	for (const p of src.positions) {
+		const usd = found.get(p);
+		const symbol = p.symbol.toUpperCase();
+		if (rules.stablecoinsAsCash && isUsdStable(symbol)) {
+			holdings.addCash('USD', p.quantity);
+			continue;
+		}
+		const value = usd !== undefined ? toNumber(p.quantity) * usd : undefined;
+		if (value !== undefined && value < rules.minValueUsd) {
+			dust.push({ symbol, quantity: p.quantity, usd: value });
+			continue;
+		}
+		if (usd === undefined) {
+			unpriced.push(symbol);
+		} else if (!prices.has(symbol)) {
+			prices.set(symbol, usd);
+		}
+		holdings.addPosition({ ...p, symbol });
+	}
+	return { holdings, dust, unpriced };
+}
+
+/** USD value of a snapshot: USD cash + priced positions (other fiat isn't converted). */
+function valueUsd(snap: HoldingsSnapshot, prices: Map<string, number>): number {
+	let total = toNumber(snap.cash.USD ?? '0');
+	for (const p of snap.positions) total += toNumber(p.quantity) * (prices.get(p.symbol) ?? 0);
+	return total;
 }

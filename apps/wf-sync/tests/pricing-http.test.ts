@@ -5,8 +5,8 @@ import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import ccxt, { type Exchange, type Tickers } from 'ccxt';
 
 import type { Logger } from '../src/log.ts';
-import type { Position } from '../src/models.ts';
-import { priceAll } from '../src/pricing.ts';
+import { HoldingsSnapshot, type Position } from '../src/models.ts';
+import { valueHoldings } from '../src/pricing.ts';
 import { MarketPrices } from '../src/pricing-http.ts';
 import { json, mockServer } from './helpers.ts';
 
@@ -144,7 +144,7 @@ describe('prices from the network', () => {
 		expect(urls).toEqual(['https://coins.llama.fi/prices/current/coingecko:a?searchWidth=6h']);
 	});
 
-	// The second half is a rule of `priceAll`: the adapter remembers nothing.
+	// The second half is a rule of `valueHoldings`: the adapter remembers nothing.
 	test('an exchange that does not answer is logged and left out', async () => {
 		const got = market({
 			tickers: {
@@ -152,8 +152,15 @@ describe('prices from the network', () => {
 				okx: { 'AAA/USDT': { last: 2 }, 'BBB/USDT': { last: 3 } },
 			},
 		});
-		const prices = await priceAll([held('AAA'), held('BBB')], got.prices, ['binance', 'okx']);
-		expect([...prices].map(([p, usd]) => [p.symbol, usd])).toEqual([
+		const snapshot = Object.assign(new HoldingsSnapshot(), {
+			positions: [held('AAA'), held('BBB')],
+		});
+		const { prices } = await valueHoldings([snapshot], got.prices, {
+			minValueUsd: 0,
+			stablecoinsAsCash: false,
+			pricing: { manualSymbols: [], exchanges: ['binance', 'okx'] },
+		});
+		expect([...prices]).toEqual([
 			['AAA', 2],
 			['BBB', 3],
 		]);

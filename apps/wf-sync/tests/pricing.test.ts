@@ -2,8 +2,8 @@
 
 import { describe, expect, test } from 'bun:test';
 
-import type { Position } from '../src/models.ts';
-import { priceAll } from '../src/pricing.ts';
+import { HoldingsSnapshot, type Position } from '../src/models.ts';
+import { type PricingRules, valueHoldings } from '../src/pricing.ts';
 import { TablePrices } from './table-prices.ts';
 
 interface World {
@@ -20,9 +20,13 @@ async function price(
 	exchanges: string[] = [],
 ): Promise<{ usd: Record<string, number>; asked: string[] }> {
 	const source = new TablePrices(world);
-	const prices = await priceAll(positions, source, exchanges);
+	const { prices } = await valueHoldings([snapshot(positions)], source, {
+		minValueUsd: 0,
+		stablecoinsAsCash: false,
+		pricing: { manualSymbols: [], exchanges },
+	});
 	return {
-		usd: Object.fromEntries([...prices].map(([p, v]) => [p.symbol, v])),
+		usd: Object.fromEntries(prices),
 		asked: source.asked,
 	};
 }
@@ -32,6 +36,22 @@ const held = (symbol: string, more: Partial<Position> = {}): Position => ({
 	quantity: '1',
 	...more,
 });
+
+const snapshot = (positions: Position[], cash: Record<string, string> = {}): HoldingsSnapshot =>
+	Object.assign(new HoldingsSnapshot(), { positions, cash });
+
+/** The valuation under the default rules: a minimum of one dollar, stablecoins as cash. */
+const value = (
+	snapshots: HoldingsSnapshot[],
+	rules: Partial<PricingRules> = {},
+	world: World = {},
+) =>
+	valueHoldings(snapshots, new TablePrices(world), {
+		minValueUsd: 1,
+		stablecoinsAsCash: true,
+		pricing: { manualSymbols: [], exchanges: [] },
+		...rules,
+	});
 
 describe('the order of price sources', () => {
 	test("a connector's own price is used without a lookup, stablecoins stay at 1", async () => {
@@ -137,5 +157,106 @@ describe('the order of price sources', () => {
 	test('a coin nobody prices is left without a price', async () => {
 		const got = await price([held('XYZ')], { tickers: { binance: {} } }, ['binance']);
 		expect(got.usd).toEqual({});
+	});
+});
+
+describe('what an account holds', () => {
+	test('a stablecoin becomes USD cash, whatever it is worth', async () => {
+		const got = await value([
+			snapshot([held('USDT', { quantity: '100' }), held('usdc', { quantity: '0.4' })], {
+				EUR: '50',
+			}),
+		]);
+		const [account] = got.snapshots;
+		expect(account!.holdings.cash).toEqual({ EUR: '50', USD: '100.4' });
+		expect(account!.holdings.positions).toEqual([]);
+		expect(account!.dust).toEqual([]);
+		expect(account!.totalUsd).toBe(100.4);
+	});
+
+	test('a stablecoin stays a coin when the rule is off', async () => {
+		const got = await value([snapshot([held('USDT', { quantity: '100' })])], {
+			stablecoinsAsCash: false,
+		});
+		const [account] = got.snapshots;
+		expect(account!.holdings.positions).toEqual([{ symbol: 'USDT', quantity: '100' }]);
+		expect(account!.holdings.cash).toEqual({});
+		expect(account!.totalUsd).toBe(100);
+	});
+
+	test('dust is what is worth less than the minimum, not the minimum itself', async () => {
+		const got = await value([
+			snapshot([
+				held('EDGE', { quantity: '0.5', priceUsd: 2 }),
+				held('LOW', { quantity: '0.4', priceUsd: 2 }),
+			]),
+		]);
+		const [account] = got.snapshots;
+		expect(account!.holdings.positions.map((p) => p.symbol)).toEqual(['EDGE']);
+		expect(account!.dust).toEqual([{ symbol: 'LOW', quantity: '0.4', usd: 0.8 }]);
+	});
+
+	test('dust sets no price', async () => {
+		const got = await value([
+			snapshot([held('AAA', { quantity: '0.1', priceUsd: 2 })]),
+			snapshot([held('AAA', { quantity: '10', priceUsd: 3 })]),
+		]);
+		expect(got.prices).toEqual(new Map([['AAA', 3]]));
+	});
+
+	test('the first price of a coin is its price in every account', async () => {
+		const got = await value([
+			snapshot([held('AAA', { priceUsd: 2 })]),
+			snapshot([held('AAA', { priceUsd: 3 })]),
+		]);
+		expect(got.prices).toEqual(new Map([['AAA', 2]]));
+		expect(got.snapshots.map((s) => s.totalUsd)).toEqual([2, 2]);
+	});
+
+	test('a coin priced only in a later account counts from there', async () => {
+		const got = await value([
+			snapshot([held('XYZ', { quantity: '2' })]),
+			snapshot([held('XYZ', { quantity: '2', priceUsd: 5 })]),
+		]);
+		expect(got.snapshots.map((s) => s.holdings.positions.map((p) => p.symbol))).toEqual([
+			['XYZ'],
+			['XYZ'],
+		]);
+		expect(got.snapshots.map((s) => s.unpriced)).toEqual([['XYZ'], []]);
+		expect(got.snapshots.map((s) => s.totalUsd)).toEqual([0, 10]);
+	});
+
+	test('one coin in two spellings is one position', async () => {
+		const got = await value([
+			snapshot([held('eth', { priceUsd: 10 }), held('ETH', { quantity: '2', priceUsd: 10 })]),
+		]);
+		expect(got.snapshots[0]!.holdings.positions).toEqual([
+			{ symbol: 'ETH', quantity: '3', priceUsd: 10 },
+		]);
+	});
+
+	test('an empty currency is dropped, other fiat is not counted in dollars', async () => {
+		const got = await value([snapshot([], { EUR: '50', UAH: '0', USD: '5' })]);
+		expect(got.snapshots[0]!.holdings.cash).toEqual({ EUR: '50', USD: '5' });
+		expect(got.snapshots[0]!.totalUsd).toBe(5);
+	});
+
+	test('a DefiLlama price of zero is a price: the coin is dust', async () => {
+		const got = await value(
+			[snapshot([held('AAA', { quantity: '5', priceRef: 'coingecko:a' })])],
+			{},
+			{ coins: { 'coingecko:a': { usd: 0 } } },
+		);
+		const [account] = got.snapshots;
+		expect(account!.holdings.positions).toEqual([]);
+		expect(account!.dust).toEqual([{ symbol: 'AAA', quantity: '5', usd: 0 }]);
+		expect(account!.unpriced).toEqual([]);
+	});
+
+	test('the snapshots passed in are not changed', async () => {
+		const passed = [snapshot([held('eth'), held('USDT')])];
+		const before = structuredClone(passed);
+		await value(passed);
+		expect(passed).toEqual(before);
 	});
 });

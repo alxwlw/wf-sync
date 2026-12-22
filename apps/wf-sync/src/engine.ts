@@ -1,5 +1,5 @@
 /**
- * One sync run: fetch every connector → normalize & price → write to Wealthfolio.
+ * One sync run: fetch every connector → value the holdings → write to Wealthfolio.
  *
  * A failing connector is logged and skipped; the others still sync.
  */
@@ -7,19 +7,12 @@
 import { type Book, type Entry, restore, settle } from './book.ts';
 import type { Config } from './config.ts';
 import { type Connector, resolveConnector } from './connectors/base.ts';
-import { type Dec, isZero, toNumber } from './decimal.ts';
+import type { Dec } from './decimal.ts';
 import { errorMessage } from './json.ts';
 import type { Logger } from './log.ts';
-import {
-	type AccountData,
-	HoldingsSnapshot,
-	type Position,
-	type QuoteMode,
-	trackingMode,
-} from './models.ts';
-import { priceAll, type PriceSource } from './pricing.ts';
+import { type AccountData, type QuoteMode, trackingMode } from './models.ts';
+import { type PriceSource, type ValuedSnapshot, valueHoldings } from './pricing.ts';
 import type { AssetState, State } from './state.ts';
-import { isUsdStable } from './symbols.ts';
 import {
 	AlreadyRecorded,
 	type StoredAccount,
@@ -123,18 +116,21 @@ export class SyncEngine {
 			}
 		}
 
-		// 2. normalize + price every holdings snapshot together (one DefiLlama batch)
-		const allPositions = fetched.flatMap((f) =>
-			f.accounts.flatMap((a) => a.holdings?.positions ?? []),
+		// 2. value every holdings snapshot together (one DefiLlama batch)
+		const snapshots = fetched.flatMap((f) =>
+			f.accounts.flatMap((a) => (a.holdings ? [a.holdings] : [])),
 		);
-		const prices = await priceAll(allPositions, this.prices, this.config.pricing.exchanges);
-		const symbolPrices = new Map<string, number>(); // normalized symbol → usd
+		const valuation = await valueHoldings(snapshots, this.prices, this.config);
+		let next = 0;
 		for (const f of fetched) {
-			for (const a of f.accounts) {
-				if (!a.holdings) continue;
-				a.holdings = this.normalize(a, prices, symbolPrices);
-				summary.totalUsd += valueUsd(a.holdings, symbolPrices);
-			}
+			// New objects: what a connector returned stays as it was.
+			f.accounts = f.accounts.map((a) => {
+				if (!a.holdings) return a;
+				const valued = valuation.snapshots[next++]!;
+				this.logLeftOut(a.name, valued);
+				summary.totalUsd += valued.totalUsd;
+				return { ...a, holdings: valued.holdings };
+			});
 		}
 
 		if (opts.dryRun) {
@@ -181,7 +177,7 @@ export class SyncEngine {
 		}
 
 		// 4. prices: push our quotes for MANUAL assets, ask Wealthfolio to refresh MARKET ones
-		for (const [symbol, usd] of symbolPrices) {
+		for (const [symbol, usd] of valuation.prices) {
 			const asset = this.state.assets[symbol];
 			if (asset?.mode !== 'MANUAL') continue;
 			try {
@@ -198,44 +194,6 @@ export class SyncEngine {
 				);
 		}
 		return summary;
-	}
-
-	// ---------------------------------------------------------------------------
-	// normalization
-
-	/** Stablecoins → USD cash (optional), drop dust. */
-	private normalize(
-		a: AccountData,
-		prices: Map<Position, number>,
-		symbolPrices: Map<string, number>,
-	): HoldingsSnapshot {
-		const src = a.holdings!;
-		const out = new HoldingsSnapshot();
-		for (const [ccy, amt] of Object.entries(src.cash)) if (!isZero(amt)) out.addCash(ccy, amt);
-
-		for (const p of src.positions) {
-			const usd = prices.get(p);
-			const symbol = p.symbol.toUpperCase();
-			if (this.config.stablecoinsAsCash && isUsdStable(symbol)) {
-				out.addCash('USD', p.quantity);
-				continue;
-			}
-			const value = usd !== undefined ? toNumber(p.quantity) * usd : undefined;
-			if (value !== undefined && value < this.config.minValueUsd) {
-				this.log.debug(`${a.name}: dust ${p.quantity} ${symbol} (~$${value.toFixed(2)}) skipped`);
-				continue;
-			}
-			if (usd === undefined) {
-				// Wealthfolio may still price it (Yahoo); otherwise it will show without value.
-				this.log.warn(
-					`${a.name}: no USD price found for ${symbol}; relying on Wealthfolio market data`,
-				);
-			} else if (!symbolPrices.has(symbol)) {
-				symbolPrices.set(symbol, usd);
-			}
-			out.addPosition({ ...p, symbol });
-		}
-		return out;
 	}
 
 	// ---------------------------------------------------------------------------
@@ -431,6 +389,18 @@ export class SyncEngine {
 		if (entries.length) await this.wf.addEntries(accountId, a, entries);
 	}
 
+	private logLeftOut(account: string, { dust, unpriced }: ValuedSnapshot): void {
+		for (const { symbol, quantity, usd } of dust) {
+			this.log.debug(`${account}: dust ${quantity} ${symbol} (~$${usd.toFixed(2)}) skipped`);
+		}
+		for (const symbol of unpriced) {
+			// Wealthfolio may still price it (Yahoo); otherwise it will show without value.
+			this.log.warn(
+				`${account}: no USD price found for ${symbol}; relying on Wealthfolio market data`,
+			);
+		}
+	}
+
 	private printAccount(a: AccountData): void {
 		const mode = trackingMode(a);
 		console.log(`\n■ ${a.name}  [${a.key}]  ${mode} ${a.currency}`);
@@ -450,13 +420,6 @@ export class SyncEngine {
 			}
 		}
 	}
-}
-
-/** USD value of a snapshot: USD cash + priced positions (other fiat isn't converted). */
-export function valueUsd(snap: HoldingsSnapshot, symbolPrices: Map<string, number>): number {
-	let total = toNumber(snap.cash.USD ?? '0');
-	for (const p of snap.positions) total += toNumber(p.quantity) * (symbolPrices.get(p.symbol) ?? 0);
-	return total;
 }
 
 export const isoDate = (d: Date) =>
