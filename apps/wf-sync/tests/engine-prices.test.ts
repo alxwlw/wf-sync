@@ -4,7 +4,16 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, beforeAll, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import {
+	afterAll,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	setSystemTime,
+	spyOn,
+	test,
+} from 'bun:test';
 
 import type { Config } from '../src/config.ts';
 import { SyncEngine } from '../src/engine.ts';
@@ -162,6 +171,33 @@ describe('prices in a pass', () => {
 		);
 
 		expect(wf.prices).toEqual([{ assetId: coin('OBSCURE').id, usd: 2, at: NOW }]);
+	});
+
+	/** A MANUAL asset both sides already know, old enough to be due were it MARKET. */
+	const manual = (symbol: string) => {
+		known(symbol, 7 * HOUR);
+		coin(symbol).mode = 'MANUAL';
+		state.assets[symbol]!.mode = 'MANUAL';
+	};
+
+	test('quotes are not asked for when no asset is due', async () => {
+		known('FRESH', HOUR);
+		manual('MINE');
+
+		await pass();
+
+		expect(wf.calls).not.toContain('lastQuotes');
+	});
+
+	test('quotes are asked only about the assets that are due', async () => {
+		known('FRESH', HOUR);
+		known('DUE', 7 * HOUR);
+		manual('MINE');
+		const asked = spyOn(wf, 'lastQuotes');
+
+		await pass();
+
+		expect(asked.mock.calls).toEqual([[['id-DUE']]]);
 	});
 
 	test('quotes that cannot be read switch nothing', async () => {
