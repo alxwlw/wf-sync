@@ -88,7 +88,10 @@ export interface CashTransaction {
 	 * with a hryvnia card. In the currency of the account it can differ from what left the account.
 	 */
 	original?: Money;
-	/** Kept with the record in Wealthfolio. wf-sync does not read it. */
+	/**
+	 * Kept with the record in Wealthfolio. wf-sync does not read it, except two names that belong to
+	 * `original`: do not use `operationAmount` and `operationCurrency` for anything else.
+	 */
 	metadata?: Record<string, unknown>;
 }
 

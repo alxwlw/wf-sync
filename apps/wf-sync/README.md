@@ -239,7 +239,8 @@ On an operation, `transfer: { group }` marks a move between your own accounts: b
 group, and without it the record counts as spending or income. `original: { amount, currency }` is the
 amount in the currency of the operation: `wf-sync report` shows it when that currency differs from the
 currency of the account, and what left the account otherwise. `metadata` is kept with the record; wf-sync
-does not read it.
+does not read it, except two names that belong to `original`: do not use `operationAmount` and
+`operationCurrency` for anything else.
 
 ## Limits
 
