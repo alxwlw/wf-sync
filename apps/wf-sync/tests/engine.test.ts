@@ -597,6 +597,36 @@ describe('engine', () => {
 			expect(await searches('70')).toBe(0);
 		});
 
+		test('a refusal keeps the old book: an operation deleted by hand stays deleted', async () => {
+			const pass = account('deleted');
+			const seen = [op('x', 10, '-100', '900'), op('y', 11, '-50', '850')];
+			await pass({ transactions: seen });
+			wf.db.activities.splice(
+				wf.db.activities.findIndex((r) => r.idempotencyKey === 'wfsync:deleted:x'),
+				1,
+			);
+			seen.push(op('z', 12, '-20', '830'));
+			wf.loseAnswerOnce();
+			await pass({ transactions: seen });
+			const summary = await pass({ transactions: seen });
+			expect(summary.failed).toEqual([]);
+
+			expect(ids('deleted')).toEqual(['opening', 'y', 'z', 'adj-1']);
+			expect(cash('deleted')).toBe(830);
+		});
+
+		test('a refusal that leaves nothing to write still stores the book', async () => {
+			const pass = account('nothing');
+			await pass({ transactions: [], currentBalance: '100' });
+			wf.loseAnswerOnce();
+			await pass({ transactions: [], currentBalance: '50' });
+			const summary = await pass({ transactions: [], currentBalance: '50' });
+			expect(summary.failed).toEqual([]);
+
+			expect(summary.activities).toBe(0);
+			expect(book('nothing')).toMatchObject({ balance: '50', nextAdjustment: 2 });
+		});
+
 		test('a second refusal in a row fails the connector', async () => {
 			const pass = account('refused');
 			// The key is taken by a record of another account, so reading this one does not show it.
