@@ -270,7 +270,9 @@ pnpm exec moon run wf-sync:lint wf-sync:format wf-sync:typecheck wf-sync:test
 ```
 
 Tests run every connector and the engine against mocked APIs (exchanges, Zerion, TronGrid, mempool.space,
-Monobank, DefiLlama, Wealthfolio). The engine was also checked against a locally built Wealthfolio server.
+Monobank, DefiLlama). The engine runs on a Wealthfolio kept in memory, the REST client on a fake server, and
+one shared set of tests holds the two to the same behaviour. The engine was also checked against a locally
+built Wealthfolio server.
 
 ```text
 src/
@@ -278,7 +280,8 @@ src/
   engine.ts         one sync pass
   book.ts           what to write and what the balance becomes
   state.ts          the state file
-  wealthfolio.ts    Wealthfolio REST client
+  wealthfolio.ts    what wf-sync asks of Wealthfolio, in its own words
+  wealthfolio-http.ts  the REST client and the record format
   pricing.ts        prices: stablecoins → the source's own → DefiLlama → exchange tickers
   connectors/       binance/okx/kraken/whitebit (ccxt), zerion, tron, bitcoin, monobank, manual
   sdk.ts            the 'wf-sync' module plugins import

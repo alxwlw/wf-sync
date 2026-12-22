@@ -19,29 +19,27 @@ import { createLogger } from '../src/log.ts';
 import { type AccountData, type CashTransaction, HoldingsSnapshot } from '../src/models.ts';
 import type { HoldingsAccount, TransactionsAccount } from '../src/sdk.ts';
 import { State } from '../src/state.ts';
-import { WealthfolioClient } from '../src/wealthfolio.ts';
 import {
 	CategorizingConnector,
 	fakeLlama,
-	fakeWealthfolio,
 	makeConfig,
 	NOW,
 	StaticConnector,
 } from './engine-fakes.ts';
 import { ctx } from './helpers.ts';
+import { MemoryWealthfolio } from './memory-wealthfolio.ts';
 
 /** The fixed operations here are from 2026: at `NOW` their ids are past the retention term. */
 const DAY = 86_400_000;
 const daysFromNow = (days: number) => new Date(NOW.getTime() + days * DAY);
 
 describe('engine', () => {
-	const wf = fakeWealthfolio();
+	const wf = new MemoryWealthfolio();
 	const llama = fakeLlama();
 	const dir = mkdtempSync(join(tmpdir(), 'wfsync-'));
-	const config = makeConfig(wf.url, dir);
+	const config = makeConfig(dir);
 	const state = new State(config.stateFile);
 	const log = createLogger('test');
-	const client = new WealthfolioClient(wf.url, 'pw', log);
 
 	beforeAll(() => {
 		setSystemTime(NOW);
@@ -49,7 +47,6 @@ describe('engine', () => {
 	});
 	afterAll(() => {
 		setSystemTime();
-		wf.stop();
 		llama.stop();
 		delete process.env.WF_SYNC_LLAMA_URL;
 		rmSync(dir, { recursive: true, force: true });
@@ -76,32 +73,30 @@ describe('engine', () => {
 			},
 		];
 
-		const engine = new SyncEngine(config, state, client, log);
+		const engine = new SyncEngine(config, state, wf, log);
 		const summary = await engine.run([a]);
 		expect(summary.failed).toEqual([]);
 		expect(summary.totalUsd).toBeCloseTo(50000 + 100 + 10000 + 20, 5);
 
-		expect(
-			wf.db.accounts.map((x) => [x.name, x.trackingMode, x.provider, x.providerAccountId]),
-		).toEqual([
-			['Exchange', 'HOLDINGS', 'WF_SYNC', 'ex'],
-			['Wallet', 'HOLDINGS', 'WF_SYNC', 'wallet'],
+		expect(wf.stored.map((x) => [x.name, x.mode, x.key])).toEqual([
+			['Exchange', 'HOLDINGS', 'ex'],
+			['Wallet', 'HOLDINGS', 'wallet'],
 		]);
-		expect(wf.db.assets.map((x) => x.instrumentSymbol).sort()).toEqual(['BTC', 'JTO']);
-		const btcId = wf.db.assets.find((x) => x.instrumentSymbol === 'BTC')!.id;
-		expect(wf.db.snapshots[0]).toMatchObject({
-			holdings: [{ assetId: btcId, symbol: 'BTC', quantity: '0.5', currency: 'USD' }],
-			cashBalances: { EUR: '50', USD: '100' },
+		expect(wf.coins.map((x) => x.symbol).sort()).toEqual(['BTC', 'JTO']);
+		const btcId = wf.coins.find((x) => x.symbol === 'BTC')!.id;
+		expect(wf.snapshots[0]).toMatchObject({
+			positions: [{ assetId: btcId, symbol: 'BTC', quantity: '0.5' }],
+			cash: { EUR: '50', USD: '100' },
 		});
-		expect(wf.db.snapshots[1].holdings.map((h: any) => h.symbol)).toEqual(['BTC', 'JTO']);
-		expect(wf.db.snapshots[1].holdings[0].assetId).toBe(btcId);
+		expect(wf.snapshots[1]!.positions.map((h) => h.symbol)).toEqual(['BTC', 'JTO']);
+		expect(wf.snapshots[1]!.positions[0]!.assetId).toBe(btcId);
 		expect(a.synced).toBe(1);
 
 		// Second run reuses accounts and assets.
-		await new SyncEngine(config, new State(config.stateFile), client, log).run([a]);
-		expect(wf.db.accounts).toHaveLength(2);
-		expect(wf.db.assets).toHaveLength(2);
-		expect(wf.db.snapshots).toHaveLength(4);
+		await new SyncEngine(config, new State(config.stateFile), wf, log).run([a]);
+		expect(wf.stored).toHaveLength(2);
+		expect(wf.coins).toHaveLength(2);
+		expect(wf.snapshots).toHaveLength(4);
 	});
 
 	test('failed write: opening balance is retried, not lost', async () => {
@@ -126,19 +121,19 @@ describe('engine', () => {
 			},
 		];
 		const cfg = { ...config, stateFile: join(dir, 's2.json') };
-		wf.failBulkOnce();
-		const s1 = await new SyncEngine(cfg, st, client, log).run([bank]);
+		wf.failEntriesOnce();
+		const s1 = await new SyncEngine(cfg, st, wf, log).run([bank]);
 		expect(s1.failed.map((f) => f.id)).toEqual(['bank2']);
 		expect(bank.synced).toBe(0);
 
-		await new SyncEngine(cfg, new State(cfg.stateFile), client, log).run([bank]);
-		const acts = wf.db.activities.filter((x) => x.idempotencyKey.startsWith('wfsync:bank2:card'));
-		expect(acts.map((x) => [x.activityType, x.amount])).toEqual([
-			['CREDIT', '100'],
-			['DEPOSIT', '50'],
+		await new SyncEngine(cfg, new State(cfg.stateFile), wf, log).run([bank]);
+		const acts = wf.entries.filter((x) => x.accountKey === 'bank2:card');
+		expect(acts.map((x) => [x.id, x.amount])).toEqual([
+			['opening', '100'],
+			['x1', '50'],
 		]);
-		expect(wf.db.accounts.find((x) => x.providerAccountId === 'bank2:card')).toMatchObject({
-			trackingMode: 'TRANSACTIONS',
+		expect(wf.stored.find((x) => x.key === 'bank2:card')).toMatchObject({
+			mode: 'TRANSACTIONS',
 			accountType: 'CASH',
 		});
 	});
@@ -174,7 +169,7 @@ describe('engine', () => {
 			];
 			return b;
 		};
-		await new SyncEngine(cfg, new State(cfg.stateFile), client, log).run([
+		await new SyncEngine(cfg, new State(cfg.stateFile), wf, log).run([
 			mkBank(new State(cfg.stateFile)),
 		]);
 		// Simulate a lost state.json, plus one new operation.
@@ -191,12 +186,12 @@ describe('engine', () => {
 		const s = await new SyncEngine(
 			{ ...cfg, stateFile: join(dir, 's3-lost.json') },
 			fresh,
-			client,
+			wf,
 			log,
 		).run([b]);
 		expect(s.failed).toEqual([]);
-		const acts = wf.db.activities.filter((x) => x.idempotencyKey.startsWith('wfsync:bank3:card'));
-		expect(acts.map((x) => x.sourceRecordId)).toEqual(['opening', 'y1', 'y2', 'y3']);
+		const acts = wf.entries.filter((x) => x.accountKey === 'bank3:card');
+		expect(acts.map((x) => x.id)).toEqual(['opening', 'y1', 'y2', 'y3']);
 	});
 
 	test("a failing connector doesn't stop the others", async () => {
@@ -215,7 +210,7 @@ describe('engine', () => {
 				holdings: Object.assign(new HoldingsSnapshot(), { cash: { USD: '1' } }),
 			},
 		];
-		const s = await new SyncEngine(config, new State(config.stateFile), client, log).run([
+		const s = await new SyncEngine(config, new State(config.stateFile), wf, log).run([
 			new Broken('broken', 'x', undefined, {}, ctx()),
 			ok,
 		]);
@@ -240,9 +235,8 @@ describe('engine', () => {
 			return c;
 		};
 		const run = (connectors: Connector[], opts?: { dryRun?: boolean }) =>
-			new SyncEngine(config, new State(config.stateFile), client, log).run(connectors, opts);
-		const written = (prefix: string) =>
-			wf.db.accounts.filter((a) => a.providerAccountId.startsWith(prefix));
+			new SyncEngine(config, new State(config.stateFile), wf, log).run(connectors, opts);
+		const written = (prefix: string) => wf.stored.filter((a) => a.key?.startsWith(prefix));
 		const failed = (id: string) => [
 			{ id, error: 'Account "Both" has both holdings and transactions: return one of them' },
 		];
@@ -261,7 +255,7 @@ describe('engine', () => {
 			expect(s.failed).toEqual(failed('mixed'));
 			expect(s.ok).toEqual(['ok2']);
 			expect(written('mixed:')).toEqual([]);
-			expect(written('ok2').map((a) => a.providerAccountId)).toEqual(['ok2']);
+			expect(written('ok2').map((a) => a.key)).toEqual(['ok2']);
 		});
 
 		test('an empty list of operations beside a snapshot is both too', async () => {
@@ -271,10 +265,10 @@ describe('engine', () => {
 		});
 
 		test('a dry run reports it as well', async () => {
-			const before = wf.calls.length;
+			wf.calls.length = 0;
 			const s = await run([connector('dryboth', both('dryboth', [operation]))], { dryRun: true });
 			expect(s.failed).toEqual(failed('dryboth'));
-			expect(wf.calls.length).toBe(before);
+			expect(wf.calls).toEqual([]);
 		});
 
 		test('a field set to undefined is not set', async () => {
@@ -284,9 +278,9 @@ describe('engine', () => {
 			expect(s.failed).toEqual([]);
 			expect(s.ok).toEqual(['unset']);
 			const [account] = written('unset');
-			expect(account.trackingMode).toBe('HOLDINGS');
-			expect(wf.db.snapshots.filter((x) => x.accountId === account.id)).toMatchObject([
-				{ cashBalances: { USD: '1' } },
+			expect(account!.mode).toBe('HOLDINGS');
+			expect(wf.snapshots.filter((x) => x.accountId === account!.id)).toMatchObject([
+				{ cash: { USD: '1' } },
 			]);
 		});
 
@@ -311,12 +305,10 @@ describe('engine', () => {
 			expect(s.failed).toEqual([]);
 			expect(s.ok).toEqual(['nosnap']);
 			const [account] = written('nosnap');
-			expect(account.trackingMode).toBe('TRANSACTIONS');
+			expect(account!.mode).toBe('TRANSACTIONS');
 			expect(
-				wf.db.activities
-					.filter((x) => x.accountId === account.id)
-					.map((x) => [x.sourceRecordId, x.activityType, x.amount]),
-			).toEqual([['n1', 'WITHDRAWAL', '1']]);
+				wf.entries.filter((x) => x.accountId === account!.id).map((x) => [x.id, x.amount]),
+			).toEqual([['n1', '-1']]);
 		});
 
 		test('a null list of operations beside a snapshot is not set: the snapshot is written', async () => {
@@ -326,15 +318,15 @@ describe('engine', () => {
 			expect(s.failed).toEqual([]);
 			expect(s.ok).toEqual(['noops']);
 			const [account] = written('noops');
-			expect(account.trackingMode).toBe('HOLDINGS');
-			expect(wf.db.snapshots.filter((x) => x.accountId === account.id)).toMatchObject([
-				{ cashBalances: { USD: '1' } },
+			expect(account!.mode).toBe('HOLDINGS');
+			expect(wf.snapshots.filter((x) => x.accountId === account!.id)).toMatchObject([
+				{ cash: { USD: '1' } },
 			]);
 		});
 	});
 
 	test('dry run writes nothing', async () => {
-		const before = wf.calls.length;
+		wf.calls.length = 0;
 		const ok = new StaticConnector('dry', 'x', undefined, {}, ctx());
 		ok.accounts = [
 			{
@@ -348,13 +340,13 @@ describe('engine', () => {
 		const orig = console.log;
 		console.log = () => {};
 		try {
-			await new SyncEngine(config, new State(config.stateFile), client, log).run([ok], {
+			await new SyncEngine(config, new State(config.stateFile), wf, log).run([ok], {
 				dryRun: true,
 			});
 		} finally {
 			console.log = orig;
 		}
-		expect(wf.calls.length).toBe(before);
+		expect(wf.calls).toEqual([]);
 	});
 
 	describe('spending reports', () => {
@@ -380,12 +372,12 @@ describe('engine', () => {
 			accountType: 'CASH',
 			holdings: new HoldingsSnapshot(),
 		});
-		const accountId = (key: string) => wf.db.accounts.find((a) => a.providerAccountId === key).id;
+		const accountId = (key: string) => wf.stored.find((a) => a.key === key)!.id;
 		// No pass over these cards may invent money: their one operation never changes.
 		const run = async (c: Connector) => {
-			const summary = await new SyncEngine(config, state, client, log).run([c]);
+			const summary = await new SyncEngine(config, state, wf, log).run([c]);
 			expect(
-				wf.db.activities.filter((x) => x.needsReview && x.idempotencyKey.startsWith('wfsync:cat')),
+				wf.entries.filter((x) => x.entry.kind === 'adjustment' && x.accountKey.startsWith('cat')),
 			).toEqual([]);
 			return summary;
 		};
@@ -396,80 +388,64 @@ describe('engine', () => {
 			c.accounts = [card('cat1-card'), jar('cat1-jar')];
 			const plain = new StaticConnector('cat1-plain', 'x', undefined, {}, ctx());
 			plain.accounts = [card('cat1-plain-card')];
-			const from = wf.calls.length;
+			wf.calls.length = 0;
 			await run(c);
 			await run(plain);
 
-			expect(wf.db.spending.accountIds).toContain('enrolled-by-hand');
-			expect(wf.db.spending.accountIds).toContain(accountId('cat1-card'));
-			expect(wf.db.spending.accountIds).not.toContain(accountId('cat1-jar'));
-			expect(wf.db.spending.accountIds).not.toContain(accountId('cat1-plain-card'));
+			expect([...wf.joined]).toContain('enrolled-by-hand');
+			expect([...wf.joined]).toContain(accountId('cat1-card'));
+			expect([...wf.joined]).not.toContain(accountId('cat1-jar'));
+			expect([...wf.joined]).not.toContain(accountId('cat1-plain-card'));
 
-			const paths = wf.calls.slice(from).map((x) => `${x.method} ${x.path}`);
-			const enrol = paths.indexOf('PUT /api/v1/spending/settings');
-			const firstImport = paths.indexOf('POST /api/v1/activities/bulk');
+			const enrol = wf.calls.indexOf('joinSpendingReports');
+			const firstImport = wf.calls.indexOf('addEntries');
 			expect(enrol).toBeGreaterThan(-1);
 			expect(enrol).toBeLessThan(firstImport);
 		});
 
-		test('rules are seeded as low-priority regex rules, after the import', async () => {
+		test('rules are seeded after the import', async () => {
 			const c = connector('cat2');
 			c.accounts = [card('cat2-card')];
-			const from = wf.calls.length;
+			wf.calls.length = 0;
 			await run(c);
-			const rule = wf.db.rules.at(-1);
-			expect(rule).toEqual({
-				id: 'r1',
-				name: 'One',
-				pattern: 'x$',
-				categoryId: 'cat_groceries',
-				matchType: 'regex',
-				taxonomyId: 'spending_categories',
-				activityType: 'WITHDRAWAL',
-				priority: -100,
-				isGlobal: true,
-			});
-			const paths = wf.calls.slice(from).map((x) => x.path);
-			expect(paths.indexOf('/api/v1/spending/rules/upsert')).toBeGreaterThan(
-				paths.indexOf('/api/v1/activities/bulk'),
-			);
+			expect(wf.rules.at(-1)).toEqual(c.rules[0]!);
+			const writes = wf.calls.filter((x) => x === 'addEntries' || x === 'putSpendingRule');
+			expect(writes).toEqual(['addEntries', 'putSpendingRule']);
 		});
 
 		test('later runs leave what you changed in the UI, until the rule table changes', async () => {
 			const c = connector('cat3');
 			c.accounts = [card('cat3-card')];
 			await run(c);
-			const rules = wf.db.rules.length;
-			wf.db.spending.accountIds = wf.db.spending.accountIds.filter(
-				(a) => a !== accountId('cat3-card'),
-			);
+			const rules = wf.rules.length;
+			wf.joined.delete(accountId('cat3-card'));
 
 			await run(c);
-			expect(wf.db.spending.accountIds).not.toContain(accountId('cat3-card'));
-			expect(wf.db.rules.length).toBe(rules);
+			expect([...wf.joined]).not.toContain(accountId('cat3-card'));
+			expect(wf.rules.length).toBe(rules);
 
 			c.rules = [{ id: 'r1', name: 'One', pattern: 'y$', categoryId: 'cat_travel' }];
 			await run(c);
-			expect(wf.db.rules.length).toBe(rules + 1);
-			expect(wf.db.rules.at(-1).pattern).toBe('y$');
+			expect(wf.rules.length).toBe(rules + 1);
+			expect(wf.rules.at(-1)!.pattern).toBe('y$');
 		});
 
 		test('a failure only warns: the balances still land, and the next run tries again', async () => {
 			const c = connector('cat4');
 			c.accounts = [card('cat4-card')];
-			wf.failSpending(true);
+			wf.spendingFails = true;
 			const failed = await run(c);
-			wf.failSpending(false);
+			wf.spendingFails = false;
 			expect(failed.failed).toEqual([]);
 			expect(failed.ok).toEqual(['cat4']);
 			expect(c.synced).toBe(1);
-			expect(wf.db.activities.some((a) => a.sourceRecordId === 'cat4-card-1')).toBe(true);
-			expect(wf.db.spending.accountIds).not.toContain(accountId('cat4-card'));
-			const rules = wf.db.rules.length;
+			expect(wf.entries.some((a) => a.id === 'cat4-card-1')).toBe(true);
+			expect([...wf.joined]).not.toContain(accountId('cat4-card'));
+			const rules = wf.rules.length;
 
 			await run(c);
-			expect(wf.db.spending.accountIds).toContain(accountId('cat4-card'));
-			expect(wf.db.rules.length).toBe(rules + 1);
+			expect([...wf.joined]).toContain(accountId('cat4-card'));
+			expect(wf.rules.length).toBe(rules + 1);
 		});
 	});
 
@@ -502,15 +478,10 @@ describe('engine', () => {
 						{ key, name: key, currency: 'UAH', accountType: 'CASH', transactions },
 					];
 					const cfg = { ...config, stateFile };
-					const summary = await new SyncEngine(cfg, new State(stateFile), client, log).run([
-						connector,
-					]);
+					const summary = await new SyncEngine(cfg, new State(stateFile), wf, log).run([connector]);
 					expect(summary.failed).toEqual([]);
 				},
-				records: () =>
-					wf.db.activities
-						.filter((x) => x.idempotencyKey.startsWith(`wfsync:${key}:`))
-						.map((x) => x.sourceRecordId),
+				records: () => wf.entries.filter((x) => x.accountKey === key).map((x) => x.id),
 				book: () => new State(stateFile).books[key]!,
 			};
 		};
@@ -546,23 +517,17 @@ describe('engine', () => {
 		afterEach(() => {
 			setSystemTime(NOW);
 		});
-		const PLUS = ['CREDIT', 'DEPOSIT', 'TRANSFER_IN'];
-		const records = (key: string) =>
-			wf.db.activities.filter((x) => x.idempotencyKey.startsWith(`wfsync:${key}:`));
-		const ids = (key: string) => records(key).map((x) => x.sourceRecordId);
+		const records = (key: string) => wf.entries.filter((x) => x.accountKey === key);
+		const ids = (key: string) => records(key).map((x) => x.id);
 		/** What the account holds in Wealthfolio: the records of wf-sync, added up. */
-		const cash = (key: string) =>
-			records(key).reduce(
-				(sum, x) => sum + (PLUS.includes(x.activityType) ? 1 : -1) * Number(x.amount),
-				0,
-			);
+		const cash = (key: string) => records(key).reduce((sum, x) => sum + Number(x.amount), 0);
 		/** One account with its own state file; each pass reads it anew, as after a restart. */
 		const account = (key: string) => {
 			const cfg = { ...config, stateFile: join(dir, `${key}.json`) };
 			const connector = new StaticConnector(key, 'x', undefined, {}, ctx());
 			return (source: Pick<TransactionsAccount, 'transactions' | 'currentBalance'>) => {
 				connector.accounts = [{ key, name: key, currency: 'UAH', accountType: 'CASH', ...source }];
-				return new SyncEngine(cfg, new State(cfg.stateFile), client, log).run([connector]);
+				return new SyncEngine(cfg, new State(cfg.stateFile), wf, log).run([connector]);
 			};
 		};
 		const op = (
@@ -635,13 +600,13 @@ describe('engine', () => {
 			expect(retried.failed).toEqual([]);
 
 			expect(cash('grown')).toBe(820);
-			expect(records('grown').map((x) => [x.sourceRecordId, x.amount])).toEqual([
+			expect(records('grown').map((x) => [x.id, x.amount])).toEqual([
 				['opening', '1000'],
-				['a', '100'],
+				['a', '-100'],
 				['b', '0'],
-				['adj-1', '50'],
-				['c', '20'],
-				['adj-2', '10'],
+				['adj-1', '-50'],
+				['c', '-20'],
+				['adj-2', '-10'],
 			]);
 			expect(retried.activities).toBe(2);
 			expect(book('grown')?.balance).toBe('820');
@@ -696,12 +661,12 @@ describe('engine', () => {
 		test('a new account asks Wealthfolio once', async () => {
 			const pass = account('asks');
 			const searches = async (currentBalance: string) => {
-				const from = wf.calls.length;
+				wf.calls.length = 0;
 				const said = warnings('asks');
 				const summary = await pass({ transactions: [], currentBalance });
 				expect(summary.failed).toEqual([]);
 				expect(said()).toEqual([]);
-				return wf.calls.slice(from).filter((c) => c.path === '/api/v1/activities/search').length;
+				return wf.calls.filter((c) => c === 'heldEntries').length;
 			};
 
 			expect(await searches('70')).toBe(1);
@@ -712,8 +677,8 @@ describe('engine', () => {
 			const pass = account('deleted');
 			const seen = [op('x', 10, '-100', '900'), op('y', 11, '-50', '850')];
 			await pass({ transactions: seen });
-			wf.db.activities.splice(
-				wf.db.activities.findIndex((r) => r.idempotencyKey === 'wfsync:deleted:x'),
+			wf.entries.splice(
+				wf.entries.findIndex((r) => r.accountKey === 'deleted' && r.id === 'x'),
 				1,
 			);
 			seen.push(op('z', 12, '-20', '830'));
@@ -741,11 +706,18 @@ describe('engine', () => {
 		test('a second refusal in a row fails the connector', async () => {
 			const pass = account('refused');
 			// The key is taken by a record of another account, so reading this one does not show it.
-			wf.db.activities.push({ accountId: 'elsewhere', idempotencyKey: 'wfsync:refused:a' });
-			const summary = await pass({ transactions: [op('a', 10, '-100', '900')] });
+			const operation = op('a', 10, '-100', '900');
+			wf.entries.push({
+				accountId: 'elsewhere',
+				accountKey: 'refused',
+				id: 'a',
+				amount: operation.amount,
+				entry: { kind: 'operation', operation },
+			});
+			const summary = await pass({ transactions: [operation] });
 
 			expect(summary.failed.map((f) => f.id)).toEqual(['refused']);
-			expect(summary.failed[0]?.error).toContain('Duplicate activity detected');
+			expect(summary.failed[0]?.error).toContain('refused: a is already in Wealthfolio');
 			expect(book('refused')).toBeUndefined();
 			expect(summary.activities).toBe(0);
 		});

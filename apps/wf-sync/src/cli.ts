@@ -18,7 +18,7 @@ import { errorMessage } from './json.ts';
 import { createLogger, setLevel } from './log.ts';
 import { spendingReport } from './report.ts';
 import { State } from './state.ts';
-import { WealthfolioClient } from './wealthfolio.ts';
+import { WealthfolioClient } from './wealthfolio-http.ts';
 
 const USAGE = `Usage: wf-sync <run|daemon|dry-run|check|report <category>> [--config path] [--verbose]`;
 
@@ -115,7 +115,7 @@ async function main(): Promise<number> {
 		let failed = 0;
 		try {
 			await wf.login();
-			const accounts = await wf.listAccounts();
+			const accounts = await wf.accounts();
 			log.info(`Wealthfolio OK (${config.wealthfolioUrl}), ${accounts.length} account(s)`);
 		} catch (e) {
 			failed++;
