@@ -5,6 +5,7 @@ import { describe, expect, test } from 'bun:test';
 import { HoldingsSnapshot, type Position } from '../src/models.ts';
 import {
 	awaitingReview,
+	listedForManual,
 	manualQuotes,
 	newAssetMode,
 	type PricingRules,
@@ -284,6 +285,11 @@ describe('quote mode and quote terms', () => {
 	const DAY = 24 * HOUR;
 	const ago = (ms: number) => new Date(now.getTime() - ms);
 	const market = (id: string): AssetState => ({ id, mode: 'MARKET', createdAt: 0 });
+	const listing = (...manualSymbols: string[]): PricingRules => ({
+		minValueUsd: 1,
+		stablecoinsAsCash: true,
+		pricing: { manualSymbols, exchanges: [] },
+	});
 
 	test('a MARKET asset is reviewed once it has waited longer than six hours', () => {
 		const assets: Record<string, AssetState> = {
@@ -294,13 +300,29 @@ describe('quote mode and quote terms', () => {
 			BARE: { id: 'bare', mode: 'MARKET' },
 		};
 
-		const due = awaitingReview(assets, now);
+		const due = awaitingReview(assets, listing(), now);
 
 		expect(due).toEqual([
 			['OLDER', assets.OLDER!],
 			['DUE', assets.DUE!],
 			['BARE', assets.BARE!],
 		]);
+	});
+
+	test('a listed MARKET asset is to be switched at any age, quoted or not', () => {
+		const assets: Record<string, AssetState> = {
+			WBT: { id: 'wbt', mode: 'MARKET', createdAt: now.getTime() },
+			POL: { id: 'pol', mode: 'MANUAL', createdAt: 0 },
+			BTC: market('btc'),
+		};
+
+		expect(listedForManual(assets, listing('WBT', 'POL'))).toEqual([['WBT', assets.WBT!]]);
+	});
+
+	test('a listed asset is not reviewed by its quotes', () => {
+		const assets: Record<string, AssetState> = { WBT: { id: 'wbt', mode: 'MARKET' } };
+
+		expect(awaitingReview(assets, listing('WBT'), now)).toEqual([]);
 	});
 
 	test('an asset that never had a quote is to be switched, a quoted one is not', () => {

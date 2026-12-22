@@ -162,7 +162,9 @@ If its providers return no quote at all within 6 hours (an obscure token), wf-sy
 and Bitcoin, public exchange tickers (no keys) otherwise. When wf-sync finds no price either, it writes
 nothing and the asset keeps its last quote. An asset that had quotes and only went stale is left alone
 and logged.
-Symbols in `pricing.manual_symbols` are priced by wf-sync from the start (WBT is not on Yahoo).
+Symbols in `pricing.manual_symbols` are priced by wf-sync from the start (WBT is not on Yahoo). A symbol added
+to the list later is switched on the next run, and market quotes of earlier days stay in its history. Taking a
+symbol off the list does not switch it back.
 
 ### Monobank
 

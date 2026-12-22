@@ -72,17 +72,35 @@ export async function valueHoldings(
 }
 
 export function newAssetMode(symbol: string, rules: PricingRules): QuoteMode {
-	return rules.pricing.manualSymbols.includes(symbol) ? 'MANUAL' : 'MARKET';
+	return isListedManual(symbol, rules) ? 'MANUAL' : 'MARKET';
+}
+
+/** MARKET assets the config wants priced by wf-sync, whatever their quotes. */
+export function listedForManual(
+	assets: Record<string, AssetState>,
+	rules: PricingRules,
+): [symbol: string, asset: AssetState][] {
+	return Object.entries(assets).filter(
+		([symbol, a]) => a.mode === 'MARKET' && isListedManual(symbol, rules),
+	);
 }
 
 /** MARKET assets that have waited long enough for a missing quote to mean something. */
 export function awaitingReview(
 	assets: Record<string, AssetState>,
+	rules: PricingRules,
 	now: Date,
 ): [symbol: string, asset: AssetState][] {
 	return Object.entries(assets).filter(
-		([, a]) => a.mode === 'MARKET' && now.getTime() - (a.createdAt ?? 0) > FIRST_QUOTE_WAIT_MS,
+		([symbol, a]) =>
+			a.mode === 'MARKET' &&
+			!isListedManual(symbol, rules) &&
+			now.getTime() - (a.createdAt ?? 0) > FIRST_QUOTE_WAIT_MS,
 	);
+}
+
+function isListedManual(symbol: string, rules: PricingRules): boolean {
+	return rules.pricing.manualSymbols.includes(symbol);
 }
 
 export type QuoteFinding =

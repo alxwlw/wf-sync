@@ -1,6 +1,6 @@
 /** What a pass does with prices: quote modes, the quotes it pushes and what happens when they fail. */
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -33,10 +33,11 @@ describe('prices in a pass', () => {
 	let state: State;
 	let config: Config;
 	let warnings: string[];
+	let infos: string[];
 	let made = 0;
 	const log: Logger = {
 		debug: () => {},
-		info: () => {},
+		info: (m) => infos.push(m),
 		warn: (m) => warnings.push(m),
 		error: (m) => warnings.push(m),
 		child: () => log,
@@ -52,6 +53,7 @@ describe('prices in a pass', () => {
 	beforeEach(() => {
 		wf = new MemoryWealthfolio();
 		warnings = [];
+		infos = [];
 		config = { ...makeConfig(dir), stateFile: join(dir, `prices-${++made}.json`) };
 		state = new State(config.stateFile);
 	});
@@ -245,6 +247,8 @@ describe('prices in a pass', () => {
 	});
 
 	test('quotes are asked only about the assets that are due', async () => {
+		config.pricing = { manualSymbols: ['LISTED'], exchanges: [] };
+		known('LISTED', 7 * HOUR);
 		known('FRESH', HOUR);
 		known('DUE', 7 * HOUR);
 		manual('MINE');
@@ -282,6 +286,80 @@ describe('prices in a pass', () => {
 
 		expect(state.assets.DUE!.mode).toBe('MANUAL');
 		expect(coin('DUE').mode).toBe('MANUAL');
+	});
+
+	/** The mode of an asset as the next process would read it. */
+	const saved = (symbol: string) => new State(config.stateFile).assets[symbol]?.mode;
+	/** A pass without connectors: nothing but the audit of assets can change or save the state. */
+	const audit = () => new SyncEngine(config, state, wf, new TablePrices(), log).run([]);
+
+	test('a coin added to manual_symbols later is switched on the next run', async () => {
+		config.pricing = { manualSymbols: ['WBT'], exchanges: [] };
+		known('WBT', 0);
+		wf.quotes.set('id-WBT', NOW);
+
+		await pass(account('Wallet', { symbol: 'WBT', quantity: '2', priceUsd: 30 }));
+
+		expect(wf.calls).not.toContain('lastQuotes');
+		expect(coin('WBT').mode).toBe('MANUAL');
+		expect(saved('WBT')).toBe('MANUAL');
+		expect(wf.prices).toEqual([{ assetId: 'id-WBT', usd: 30, at: NOW }]);
+		expect(wf.refreshed).toEqual([]);
+		expect(infos).toContain('WBT: listed in manual_symbols — switched to wf-sync prices (MANUAL)');
+	});
+
+	test('a listed coin that could not be switched stays MARKET and is tried on the next run', async () => {
+		config.pricing = { manualSymbols: ['WBT'], exchanges: [] };
+		known('WBT', 0);
+		state.assets.WBT!.createdAt = 0;
+		wf.failing.add('setQuoteMode');
+
+		await pass();
+
+		expect(state.assets.WBT!.mode).toBe('MARKET');
+		expect(warnings).toEqual(['WBT: could not switch to MANUAL: setQuoteMode failed']);
+
+		wf.failing.clear();
+		await pass();
+
+		expect(state.assets.WBT!.mode).toBe('MANUAL');
+		expect(coin('WBT').mode).toBe('MANUAL');
+	});
+
+	test('a listed coin is switched and saved even when quotes cannot be read', async () => {
+		config.pricing = { manualSymbols: ['WBT'], exchanges: [] };
+		known('WBT', 0);
+		known('DUE', 0);
+		state.assets.DUE!.createdAt = 0;
+		wf.failing.add('lastQuotes');
+
+		await audit();
+
+		expect(saved('WBT')).toBe('MANUAL');
+		expect(saved('DUE')).toBe('MARKET');
+		expect(wf.calls.filter((c) => c === 'setQuoteMode' || c === 'lastQuotes')).toEqual([
+			'setQuoteMode',
+			'lastQuotes',
+		]);
+	});
+
+	test('a coin taken off the list stays MANUAL', async () => {
+		manual('WBT');
+
+		await pass();
+
+		expect(wf.calls).not.toContain('setQuoteMode');
+		expect(state.assets.WBT!.mode).toBe('MANUAL');
+	});
+
+	test('a dry run switches nothing', async () => {
+		config.pricing = { manualSymbols: ['WBT'], exchanges: [] };
+		known('WBT', 0);
+
+		await new SyncEngine(config, state, wf, new TablePrices(), log).run([], { dryRun: true });
+
+		expect(wf.calls).toEqual([]);
+		expect(existsSync(config.stateFile)).toBe(false);
 	});
 
 	test('a quote that could not be saved does not stop the others', async () => {

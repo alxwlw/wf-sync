@@ -13,6 +13,7 @@ import type { Logger } from './log.ts';
 import { type AccountData, trackingMode } from './models.ts';
 import {
 	awaitingReview,
+	listedForManual,
 	manualQuotes,
 	newAssetMode,
 	type PriceSource,
@@ -295,42 +296,58 @@ export class SyncEngine {
 	}
 
 	/**
-	 * MARKET assets Wealthfolio has never managed to price (e.g. a token Yahoo doesn't
-	 * list) are switched to MANUAL so wf-sync's own prices are used. An asset that had
-	 * quotes and merely went stale (provider outage, server down) is left alone.
+	 * MARKET assets listed in `manual_symbols`, and those Wealthfolio has never managed to price
+	 * (e.g. a token Yahoo doesn't list), are switched to MANUAL so wf-sync's own prices are used.
+	 * An asset that had quotes and merely went stale (provider outage, server down) is left alone.
 	 */
 	private async auditMarketAssets(): Promise<void> {
 		const now = new Date();
-		const due = awaitingReview(this.state.assets, now);
-		if (!due.length) return;
-		let quotes: Map<string, Date>;
-		try {
-			quotes = await this.wf.lastQuotes(due.map(([, a]) => a.id));
-		} catch (e) {
-			this.log.warn(`Could not read latest quotes: ${errorMessage(e)}`);
-			return;
-		}
 		let switched = false;
-		for (const finding of reviewQuotes(due, quotes, now)) {
-			const { symbol } = finding;
-			if (finding.kind === 'stale') {
-				this.log.warn(
-					`${symbol}: last market quote is from ${finding.last.toISOString()}; check Wealthfolio market data`,
-				);
-				continue;
+		try {
+			for (const [symbol, asset] of listedForManual(this.state.assets, this.config)) {
+				if (await this.switchToManual(symbol, asset, 'listed in manual_symbols')) switched = true;
 			}
+
+			const due = awaitingReview(this.state.assets, this.config, now);
+			if (!due.length) return;
+			let quotes: Map<string, Date>;
 			try {
-				await this.wf.setQuoteMode(finding.asset.id, 'MANUAL');
-				finding.asset.mode = 'MANUAL';
-				switched = true;
-				this.log.info(
-					`${symbol}: no market quotes from Wealthfolio providers — switched to wf-sync prices (MANUAL)`,
-				);
+				quotes = await this.wf.lastQuotes(due.map(([, a]) => a.id));
 			} catch (e) {
-				this.log.warn(`${symbol}: could not switch to MANUAL: ${errorMessage(e)}`);
+				this.log.warn(`Could not read latest quotes: ${errorMessage(e)}`);
+				return;
 			}
+			for (const finding of reviewQuotes(due, quotes, now)) {
+				const { symbol } = finding;
+				if (finding.kind === 'stale') {
+					this.log.warn(
+						`${symbol}: last market quote is from ${finding.last.toISOString()}; check Wealthfolio market data`,
+					);
+					continue;
+				}
+				const reason = 'no market quotes from Wealthfolio providers';
+				if (await this.switchToManual(symbol, finding.asset, reason)) switched = true;
+			}
+		} finally {
+			if (switched) this.state.save();
 		}
-		if (switched) this.state.save();
+	}
+
+	/** False when Wealthfolio refused: the asset stays MARKET and the next pass tries again. */
+	private async switchToManual(
+		symbol: string,
+		asset: AssetState,
+		reason: string,
+	): Promise<boolean> {
+		try {
+			await this.wf.setQuoteMode(asset.id, 'MANUAL');
+			asset.mode = 'MANUAL';
+			this.log.info(`${symbol}: ${reason} — switched to wf-sync prices (MANUAL)`);
+			return true;
+		} catch (e) {
+			this.log.warn(`${symbol}: could not switch to MANUAL: ${errorMessage(e)}`);
+			return false;
+		}
 	}
 
 	// ---------------------------------------------------------------------------
