@@ -96,6 +96,17 @@ describe('prices in a pass', () => {
 		expect(wf.refreshed).toEqual([[coin('BTC').id]]);
 	});
 
+	test('a coin without a price of its own is asked of the exchanges in the config', async () => {
+		config.pricing = { manualSymbols: [], exchanges: ['gate'] };
+		const c = new StaticConnector('static', 'x', undefined, {}, ctx());
+		c.accounts = [account('Wallet', { symbol: 'NIL', quantity: '4' })];
+		const prices = new TablePrices({ tickers: { gate: { 'NIL/USDT': 0.5 } } });
+
+		await new SyncEngine(config, state, wf, prices, log).run([c]);
+
+		expect(warnings).toEqual([]);
+	});
+
 	test('a coin without a price is kept and warned about', async () => {
 		await pass(account('Wallet', { symbol: 'XYZ', quantity: '4' }));
 

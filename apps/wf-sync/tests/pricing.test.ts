@@ -125,6 +125,15 @@ describe('the order of price sources', () => {
 		expect(got.usd).toEqual({ AAA: 6 });
 	});
 
+	test('a ticker is looked up by the symbol as the connector gave it', async () => {
+		const got = await price(
+			[held('stETH')],
+			{ tickers: { gate: { 'stETH/USDT': 2, 'STETH/USDT': 9 } } },
+			['gate'],
+		);
+		expect(Object.values(got.usd)).toEqual([2]);
+	});
+
 	test('a coin nobody prices is left without a price', async () => {
 		const got = await price([held('XYZ')], { tickers: { binance: {} } }, ['binance']);
 		expect(got.usd).toEqual({});

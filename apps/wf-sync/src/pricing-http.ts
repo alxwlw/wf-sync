@@ -42,8 +42,9 @@ export class MarketPrices implements PriceSource {
 		if (!exchangeClass) return out;
 		try {
 			const ex = new exchangeClass({ enableRateLimit: true, timeout: 30_000 });
-			const all: Record<string, Ticker> = await ex.fetchTickers();
+			const all: Record<string, Ticker | null | undefined> = await ex.fetchTickers();
 			for (const [pair, t] of Object.entries(all)) {
+				if (!t) continue;
 				const mid = t.bid && t.ask ? (t.bid + t.ask) / 2 : undefined;
 				const px = t.last ?? t.close ?? mid;
 				if (px && Number.isFinite(px) && px > 0) out.set(pair, px);

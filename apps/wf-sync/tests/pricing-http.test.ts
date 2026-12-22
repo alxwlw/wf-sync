@@ -27,7 +27,7 @@ interface World {
 	/** Left out → DefiLlama knows no coin. */
 	llama?: (ids: string[]) => Answer;
 	/** Exchange → pair → ticker, or the error it fails with. Every exchange a case can reach is listed. */
-	tickers?: Record<string, Record<string, Quote> | Error>;
+	tickers?: Record<string, Record<string, Quote | null> | Error>;
 }
 
 const llamaUrl = process.env.WF_SYNC_LLAMA_URL;
@@ -71,7 +71,15 @@ function market(world: World) {
 			return answer as unknown as Tickers;
 		});
 	}
-	return { prices: new MarketPrices(log), warnings, requests, asked };
+	// An exchange ccxt knows and the case has not faked would be asked over the real network.
+	class Faked extends MarketPrices {
+		override tickers(exchange: string) {
+			if (exchange in ccxt && !world.tickers?.[exchange])
+				throw new Error(`${exchange} has no tickers in this world`);
+			return super.tickers(exchange);
+		}
+	}
+	return { prices: new Faked(log), warnings, requests, asked };
 }
 
 const held = (symbol: string): Position => ({ symbol, quantity: '1' });
@@ -81,6 +89,8 @@ describe('prices from the network', () => {
 		const got = market({
 			tickers: {
 				binance: {
+					// First, so that a walk which fails on it loses the pairs after it.
+					'ZZZ/USDT': null,
 					'AAA/USDT': { last: 5, close: 4 },
 					'BBB/USDT': { close: 4, bid: 1, ask: 2 },
 					'CCC/USDT': { bid: 2, ask: 4 },
@@ -103,6 +113,7 @@ describe('prices from the network', () => {
 	});
 
 	test("an exchange is asked under ccxt's rate limit, for half a minute at most", async () => {
+		const got = market({ tickers: { binance: {} } });
 		const settings: unknown[] = [];
 		spyOn(ccxt.binance.prototype, 'fetchTickers').mockImplementation(async function (
 			this: Exchange,
@@ -110,8 +121,15 @@ describe('prices from the network', () => {
 			settings.push([this.enableRateLimit, this.timeout]);
 			return {};
 		});
-		await market({}).prices.tickers('binance');
+		await got.prices.tickers('binance');
 		expect(settings).toEqual([[true, 30_000]]);
+	});
+
+	test('an exchange a case has not faked is refused, not asked', () => {
+		// Faked all the same: without the refusal the call must still stay off the network.
+		spyOn(ccxt.kraken.prototype, 'fetchTickers').mockResolvedValue({});
+		const got = market({});
+		expect(() => got.prices.tickers('kraken')).toThrow('kraken has no tickers in this world');
 	});
 
 	test('coins are asked of DefiLlama unless WF_SYNC_LLAMA_URL says otherwise', async () => {
