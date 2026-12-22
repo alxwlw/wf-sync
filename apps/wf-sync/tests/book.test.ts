@@ -158,6 +158,24 @@ describe('settle', () => {
 		expect(book.balance).toBe('900');
 	});
 
+	test('an operation past the term is booked once, however often the source returns it', () => {
+		const old = { ...op('a', '10:00:00', '-100', '900'), time: new Date('2026-03-01T10:00:00Z') };
+		const source = { transactions: [old, op('b', '11:00:00', '-50', '850')] };
+
+		const first = pass(undefined, source);
+		expect(first.records).toEqual([
+			{ kind: 'opening', id: 'opening', time: new Date('2026-03-01T09:59:59Z'), amount: '1000' },
+			'a',
+			'b',
+		]);
+		expect(first.book.ids).toEqual({ a: SEC, b: SEC });
+
+		const again = settle(first.book, source, new Date(NOW.getTime() + DAY * 1000));
+		expect(again.entries).toEqual([]);
+		expect(again.book.ids).toEqual({ a: SEC + DAY, b: SEC + DAY });
+		expect(again.book.balance).toBe('850');
+	});
+
 	test('an id is kept for 120 days after the last return', () => {
 		const empty = { transactions: [] };
 		const kept = pass(booked('10', { gone: SEC - 120 * DAY }), empty);
