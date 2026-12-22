@@ -34,17 +34,29 @@ const v1 = {
 			spendingAccounts: { acc1: true },
 			spendingRules: '123',
 		},
+		broker: {
+			books: { 'broker:main': { ids: { z: 1800 }, balance: '-15' } },
+			spendingAccounts: { acc2: true },
+			spendingRules: '456',
+		},
 	},
 };
 
-const migratedBooks = { 'bank:card': { ids: { a: 1600 }, balance: '900', nextAdjustment: 1 } };
+const migratedBooks = {
+	'bank:card': { ids: { a: 1600 }, balance: '900', nextAdjustment: 1 },
+	'broker:main': { ids: { z: 1800 }, balance: '-15', nextAdjustment: 1 },
+};
 
 describe('state file', () => {
 	test("a version 1 file moves the engine's keys out of the connector", () => {
 		const state = new State(stateFile(JSON.stringify(v1)));
 
 		expect(state.books).toEqual(migratedBooks);
-		expect(state.spending).toEqual({ accounts: { acc1: true }, rules: { bank: '123' } });
+		expect(state.spending).toEqual({
+			accounts: { acc1: true, acc2: true },
+			rules: { bank: '123', broker: '456' },
+		});
+		expect(state.connector('broker')).toStrictEqual({});
 		expect(state.connector('bank')).toStrictEqual({ cursors: { card: 1700 }, lastCallAt: 42 });
 		expect(state.accounts).toEqual({ 'bank:card': 'acc1' });
 		expect(state.assets).toEqual({ BTC: { id: 'as1', mode: 'MARKET', createdAt: 5 } });

@@ -106,9 +106,11 @@ Restrict keys to the server's IP wherever the exchange allows it.
 ## The state file
 
 `state_file` holds what wf-sync remembers between runs. A version that changes its layout converts the file
-on its first save and keeps the old one beside it under the same name plus `.v1` (`state.json.v1`). To go back
-to an older image, stop the container and copy `state.json.v1` over `state.json`. A file written by a newer
-version is refused: wf-sync does not start.
+on its first save and keeps the old one beside it under the same name plus `.v1` (`state.json.v1`). The copy
+comes from the first conversion; a later one does not refresh it. To go back to an older image, stop the
+container and copy `state.json.v1` over `state.json` first. This step is mandatory: older images do not refuse
+a version 2 file, they just find no books in it. From this version on, a file written by a newer version is
+refused: wf-sync does not start.
 
 ## How a run works
 

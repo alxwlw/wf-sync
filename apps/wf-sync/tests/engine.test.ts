@@ -1,180 +1,31 @@
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import {
-	afterAll,
-	afterEach,
-	beforeAll,
-	describe,
-	expect,
-	setSystemTime,
-	spyOn,
-	test,
-} from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
 
-import type { Config } from '../src/config.ts';
 import { Connector } from '../src/connectors/base.ts';
 import { SyncEngine } from '../src/engine.ts';
 import { createLogger } from '../src/log.ts';
-import {
-	type AccountData,
-	type CashTransaction,
-	HoldingsSnapshot,
-	type SpendingRule,
-} from '../src/models.ts';
+import { type AccountData, type CashTransaction, HoldingsSnapshot } from '../src/models.ts';
 import { State } from '../src/state.ts';
 import { WealthfolioClient } from '../src/wealthfolio.ts';
-import { ctx, json, mockServer } from './helpers.ts';
+import {
+	CategorizingConnector,
+	fakeLlama,
+	fakeWealthfolio,
+	makeConfig,
+	NOW,
+	StaticConnector,
+} from './engine-fakes.ts';
+import { ctx } from './helpers.ts';
 
-/** In-memory fake of the parts of the Wealthfolio API wf-sync uses. */
-function fakeWealthfolio() {
-	const db = {
-		accounts: [] as any[],
-		assets: [] as any[],
-		snapshots: [] as any[],
-		activities: [] as any[],
-		quotes: [] as any[],
-		modes: [] as any[],
-		spending: { enabled: true, accountIds: ['enrolled-by-hand'] },
-		rules: [] as any[],
-	};
-	let n = 0;
-	let failNextBulk = false;
-	let failSpending = false;
-	const server = mockServer(async (req, url) => {
-		const p = url.pathname.replace('/api/v1', '');
-		if (p === '/auth/status') return json({ requiresPassword: true });
-		if (p === '/auth/login') {
-			const { password } = (await req.json()) as any;
-			if (password !== 'pw') return json({ error: 'bad' }, 401);
-			return new Response(JSON.stringify({ authenticated: true }), {
-				headers: {
-					'set-cookie': 'wf_session=tok123; HttpOnly; Path=/',
-					'content-type': 'application/json',
-				},
-			});
-		}
-		if (req.headers.get('authorization') !== 'Bearer tok123')
-			return json({ error: 'unauthorized' }, 401);
-		const body = req.method === 'GET' ? undefined : await req.json().catch(() => undefined);
-		if (p === '/accounts' && req.method === 'GET') return json(db.accounts);
-		if (p === '/accounts' && req.method === 'POST') {
-			const a = { id: `acc${++n}`, ...(body as object) };
-			db.accounts.push(a);
-			return json(a);
-		}
-		if (p === '/assets' && req.method === 'GET') return json(db.assets);
-		if (p === '/assets' && req.method === 'POST') {
-			const a = { id: `asset${++n}`, ...(body as object) };
-			db.assets.push(a);
-			return json(a);
-		}
-		if (p === '/snapshots') return (db.snapshots.push(body), new Response(null, { status: 200 }));
-		if (p === '/activities/bulk') {
-			if (failNextBulk) {
-				failNextBulk = false;
-				return json({ code: 500, message: 'database is locked' }, 500);
-			}
-			const creates = (body as any).creates as any[];
-			for (const c of creates) {
-				if (db.activities.some((x) => x.idempotencyKey === c.idempotencyKey)) {
-					// Same as the real server: the whole batch is rejected.
-					return json({ code: 400, message: 'Duplicate activity detected' }, 400);
-				}
-			}
-			db.activities.push(...creates);
-			return json({ created: creates, updated: [], deleted: [], errors: [] });
-		}
-		if (p === '/activities/search') {
-			const { page, pageSize, accountIdFilter } = body as any;
-			const rows = db.activities.filter((x) => x.accountId === accountIdFilter);
-			return json({
-				data: rows.slice(page * pageSize, (page + 1) * pageSize),
-				meta: { totalRowCount: rows.length },
-			});
-		}
-		if (p.startsWith('/spending/') && failSpending) return json({ message: 'no such route' }, 404);
-		if (p === '/spending/settings' && req.method === 'GET') return json(db.spending);
-		if (p === '/spending/settings' && req.method === 'PUT') {
-			Object.assign(db.spending, body);
-			return json(db.spending);
-		}
-		if (p === '/spending/rules/upsert') return (db.rules.push(body), json(body));
-		if (p === '/market-data/quotes/latest') return json({});
-		if (p === '/market-data/sync') return new Response(null, { status: 200 });
-		if (p.startsWith('/market-data/quotes/'))
-			return (db.quotes.push(body), new Response(null, { status: 204 }));
-		if (p.startsWith('/assets/pricing-mode/'))
-			return (db.modes.push({ id: p.split('/').pop(), ...(body as object) }), json({}));
-		return json({ error: `unhandled ${req.method} ${p}` }, 404);
-	});
-	return {
-		...server,
-		db,
-		failBulkOnce: () => (failNextBulk = true),
-		failSpending: (fail: boolean) => (failSpending = fail),
-	};
-}
-
-const llama = mockServer((_req, url) => {
-	const ids = url.pathname.split('/').pop()!.split(',');
-	const coins: Record<string, any> = {};
-	for (const id of ids) {
-		if (id === 'coingecko:bitcoin') coins[id] = { price: 100000, symbol: 'BTC', confidence: 0.99 };
-		if (id === 'solana:MintJTO') coins[id] = { price: 2, symbol: 'JTO', confidence: 0.99 };
-	}
-	return json({ coins });
-});
-
-class StaticConnector extends Connector {
-	accounts: AccountData[] = [];
-	synced = 0;
-	async fetch() {
-		return structuredClone(this.accounts).map((a) => {
-			if (a.holdings) {
-				const h = new HoldingsSnapshot();
-				h.positions = a.holdings.positions;
-				h.cash = a.holdings.cash;
-				a.holdings = h;
-			}
-			a.transactions = a.transactions?.map((t) => ({ ...t, time: new Date(t.time) }));
-			return a;
-		});
-	}
-	override onSynced() {
-		this.synced++;
-	}
-}
-
-class CategorizingConnector extends StaticConnector {
-	rules: SpendingRule[] = [{ id: 'r1', name: 'One', pattern: 'x$', categoryId: 'cat_groceries' }];
-	override spendingRules() {
-		return this.rules;
-	}
-}
-
-function makeConfig(url: string, dir: string): Config {
-	return {
-		wealthfolioUrl: url,
-		wealthfolioPassword: 'pw',
-		baseCurrency: 'USD',
-		intervalMinutes: 60,
-		stateFile: join(dir, 'state.json'),
-		minValueUsd: 1,
-		stablecoinsAsCash: true,
-		pricing: { manualSymbols: [], exchanges: [] },
-		connectors: [],
-	};
-}
-
-/** Every operation below is from 2026, so each test also runs with ids past the retention term. */
-const NOW = new Date('2028-01-15T12:00:00Z');
 const DAY = 86_400_000;
 const daysFromNow = (days: number) => new Date(NOW.getTime() + days * DAY);
 
 describe('engine', () => {
 	const wf = fakeWealthfolio();
+	const llama = fakeLlama();
 	const dir = mkdtempSync(join(tmpdir(), 'wfsync-'));
 	const config = makeConfig(wf.url, dir);
 	const state = new State(config.stateFile);
@@ -557,162 +408,6 @@ describe('engine', () => {
 			await run(c);
 			expect(wf.db.spending.accountIds).toContain(accountId('cat4-card'));
 			expect(wf.db.rules.length).toBe(rules + 1);
-		});
-	});
-
-	describe('state commits', () => {
-		const own = (name: string) => {
-			const stateFile = join(dir, `commit-${name}.json`);
-			return { cfg: { ...config, stateFile }, state: new State(stateFile), stateFile };
-		};
-		const engine = (cfg: Config, state: State) => new SyncEngine(cfg, state, client, log);
-		const cash = (key: string): AccountData => ({
-			key,
-			name: key,
-			currency: 'USD',
-			accountType: 'CASH',
-			holdings: Object.assign(new HoldingsSnapshot(), { cash: { USD: '1' } }),
-		});
-		const card = (key: string): AccountData => ({
-			key,
-			name: key,
-			currency: 'UAH',
-			accountType: 'CASH',
-			transactions: [
-				{
-					id: `${key}-1`,
-					time: new Date('2028-01-14T10:00:00Z'),
-					amount: '-5',
-					currency: 'UAH',
-					balanceAfter: '95',
-				},
-			],
-		});
-		const stamp = Math.floor(NOW.getTime() / 1000);
-
-		/** Stores something of its own and then fails. */
-		class Rotating extends Connector {
-			async fetch(): Promise<AccountData[]> {
-				this.stored('token', () => 'fresh');
-				throw new Error('boom');
-			}
-		}
-
-		test('one save per connector pass', async () => {
-			const { cfg, state } = own('count');
-			const connectors = ['count-a', 'count-b'].map((id) => {
-				const c = new StaticConnector(id, 'x', undefined, {}, ctx());
-				c.accounts = [cash(id)];
-				return c;
-			});
-			const save = spyOn(state, 'save');
-
-			const summary = await engine(cfg, state).run(connectors);
-
-			expect(summary.ok).toEqual(['count-a', 'count-b']);
-			expect(save).toHaveBeenCalledTimes(2);
-		});
-
-		test('what a connector stored survives its own failed fetch', async () => {
-			const { cfg, state, stateFile } = own('failed-fetch');
-
-			await engine(cfg, state).run([
-				new Rotating('p', 'x', undefined, {}, ctx(state.connector('p'))),
-			]);
-
-			expect(new State(stateFile).connector('p').token).toBe('fresh');
-		});
-
-		test('a dry run saves nothing, a failed fetch included', async () => {
-			const { cfg, state, stateFile } = own('dry-failed');
-
-			await engine(cfg, state).run(
-				[new Rotating('p', 'x', undefined, {}, ctx(state.connector('p')))],
-				{ dryRun: true },
-			);
-
-			expect(existsSync(stateFile)).toBe(false);
-		});
-
-		test('an asset switched to MANUAL stays switched when no connector ran', async () => {
-			const { cfg, state, stateFile } = own('audit');
-			state.assets.OBSCURE = { id: 'obscure', mode: 'MARKET', createdAt: 0 };
-
-			await engine(cfg, state).run([]);
-
-			expect(new State(stateFile).assets.OBSCURE?.mode).toBe('MANUAL');
-		});
-
-		test('an audit that switches nothing saves nothing', async () => {
-			const { cfg, state } = own('audit-quoted');
-			state.assets.QUOTED = { id: 'quoted', mode: 'MARKET', createdAt: 0 };
-			const latest = spyOn(client, 'latestQuotes').mockResolvedValue({
-				quoted: { quote: { timestamp: NOW.toISOString() } },
-			} as Awaited<ReturnType<WealthfolioClient['latestQuotes']>>);
-			const save = spyOn(state, 'save');
-
-			await engine(cfg, state).run([]);
-			latest.mockRestore();
-
-			expect(save).not.toHaveBeenCalled();
-		});
-
-		test("the engine leaves the connector's state alone", async () => {
-			const { cfg, state, stateFile } = own('places');
-			const c = new CategorizingConnector(
-				'places',
-				'x',
-				undefined,
-				{},
-				ctx(state.connector('places')),
-			);
-			c.accounts = [card('places-card')];
-
-			await engine(cfg, state).run([c]);
-
-			const saved = new State(stateFile);
-			const accountId = saved.accounts['places-card']!;
-			expect(saved.connector('places')).toEqual({});
-			expect(saved.books).toEqual({
-				'places-card': { ids: { 'places-card-1': stamp }, balance: '95', nextAdjustment: 1 },
-			});
-			expect(saved.spending).toEqual({
-				accounts: { [accountId]: true },
-				rules: { places: String(Bun.hash(JSON.stringify(c.rules))) },
-			});
-		});
-
-		test('a failed first import leaves no book behind', async () => {
-			const { cfg, state, stateFile } = own('no-book');
-			const c = new StaticConnector('no-book', 'x', undefined, {}, ctx());
-			c.accounts = [card('no-book-card')];
-			wf.failBulkOnce();
-
-			const summary = await engine(cfg, state).run([c]);
-
-			expect(summary.failed.map((f) => f.id)).toEqual(['no-book']);
-			expect(new State(stateFile).books).toStrictEqual({});
-		});
-
-		test("a pass keeps the book's adjustment number", async () => {
-			const { cfg, stateFile } = own('number');
-			writeFileSync(
-				stateFile,
-				JSON.stringify({
-					version: 2,
-					books: { 'number-card': { ids: {}, balance: '100', nextAdjustment: 7 } },
-				}),
-			);
-			const c = new StaticConnector('number', 'x', undefined, {}, ctx());
-			c.accounts = [card('number-card')];
-
-			await engine(cfg, new State(stateFile)).run([c]);
-
-			expect(new State(stateFile).books['number-card']).toEqual({
-				ids: { 'number-card-1': stamp },
-				balance: '95',
-				nextAdjustment: 7,
-			});
 		});
 	});
 
