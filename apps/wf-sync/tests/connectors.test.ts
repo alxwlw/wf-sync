@@ -543,8 +543,18 @@ describe('monobank', () => {
 			['tx1', '-100', '800'],
 			['tx2', '500', '1300'],
 		]);
-		expect(card.transactions![1]!.metadata!.transfer).toBe(true);
-		expect(card.transactions![0]!.metadata!.transfer).toBeUndefined();
+		// The minute of the operation and its amount: records already written carry this text.
+		expect(card.transactions![1]!.transfer).toEqual({
+			group: `monobank:${Math.floor(items[1]!.time / 60)}:10000`,
+		});
+		expect(card.transactions![0]!.transfer).toBeUndefined();
+		expect(card.transactions![0]!.original).toEqual({ amount: '-100', currency: 'UAH' });
+		expect(card.transactions![0]!.metadata).toEqual({
+			hold: false,
+			mcc: 5411,
+			cashback: '0',
+			commission: '0',
+		});
 		expect(accs[1]!.holdings!.cash).toEqual({ UAH: '100' });
 
 		expect(state.cursors).toEqual({}); // only committed after a successful write
@@ -592,9 +602,7 @@ describe('monobank', () => {
 			);
 			const accs = await c.fetch();
 			bank.stop();
-			return Object.fromEntries(
-				accs.flatMap((a) => a.transactions!).map((tx) => [tx.id, tx.metadata!]),
-			);
+			return Object.fromEntries(accs.flatMap((a) => a.transactions!).map((tx) => [tx.id, tx]));
 		};
 
 		test('the two legs become one internal transfer', async () => {
@@ -602,9 +610,8 @@ describe('monobank', () => {
 				white: [op('out', t, -50000, 'Переказ на картку')],
 				black: [op('in', t + 1, 50000, 'З Білої картки')],
 			});
-			expect(tx.out!.transfer).toBe(true);
-			expect(tx.in!.transfer).toBe(true);
-			expect(tx.out!.transferGroup).toBe(tx.in!.transferGroup);
+			expect(tx.out!.transfer).toEqual({ group: 'monobank:out' });
+			expect(tx.in!.transfer).toEqual({ group: 'monobank:out' });
 		});
 
 		test('what only looks like a pair stays as it is', async () => {
@@ -637,6 +644,27 @@ describe('monobank', () => {
 			});
 			expect(['first', 'second'].filter((id) => tx[id]!.transfer)).toHaveLength(1);
 		});
+	});
+
+	test('a currency code without a name stays a code', async () => {
+		const bank = mockServer((_req, url) => {
+			if (url.pathname === '/personal/client-info') {
+				return json({
+					accounts: [{ id: 'x', balance: 0, creditLimit: 0, type: 'black', currencyCode: 980 }],
+				});
+			}
+			return json([{ ...items[0]!, operationAmount: -400, currencyCode: 36 }]);
+		});
+		const c = new MonobankConnector(
+			'mono',
+			'monobank',
+			undefined,
+			{ token: 'tok', api_url: bank.url, min_interval_ms: 0 },
+			ctx({}),
+		);
+		const accs = await c.fetch();
+		bank.stop();
+		expect(accs[0]!.transactions![0]!.original).toEqual({ amount: '-4', currency: '36' });
 	});
 
 	test('an idle card costs one request on the next pass', async () => {

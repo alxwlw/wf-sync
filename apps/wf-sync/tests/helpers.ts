@@ -33,3 +33,6 @@ export function mockServer(handler: Handler) {
 
 export const json = (data: unknown, status = 200) =>
 	new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
+
+/** A rendered report table as rows of cells: columns are two or more spaces apart. */
+export const tableCells = (table: string) => table.split('\n').map((l) => l.trim().split(/\s{2,}/));

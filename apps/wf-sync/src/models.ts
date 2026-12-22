@@ -2,7 +2,7 @@
  * Data model shared by connectors and the sync engine.
  *
  * A connector returns AccountData[]; each one becomes (or updates) one
- * Wealthfolio account:
+ * Wealthfolio account. An account is one of two kinds, never both:
  *  - `holdings` set     → HOLDINGS tracking mode; every run writes today's
  *                         balance snapshot (positions + cash).
  *  - `transactions` set → TRANSACTIONS tracking mode; new cash operations are
@@ -57,6 +57,12 @@ export class HoldingsSnapshot {
 	}
 }
 
+/** A signed amount in a currency of its own. */
+export interface Money {
+	amount: Dec;
+	currency: string;
+}
+
 export interface CashTransaction {
 	/**
 	 * Stable unique id from the source — used for deduplication. It is remembered while the
@@ -72,11 +78,24 @@ export interface CashTransaction {
 	description?: string;
 	/** Own-funds balance right after this operation, if the source reports it. */
 	balanceAfter?: Dec;
-	mcc?: number;
+	/**
+	 * A move between the owner's own accounts. Both legs carry the same group. Wealthfolio counts a
+	 * transfer without a group as spending or income, so the group is required.
+	 */
+	transfer?: { group: string };
+	/**
+	 * The amount in the currency of the operation itself, signed like `amount`: a dollar bill paid
+	 * with a hryvnia card. In the currency of the account it can differ from what left the account.
+	 */
+	original?: Money;
+	/**
+	 * Kept with the record in Wealthfolio. wf-sync does not read it, except two names that belong to
+	 * `original`: do not use `operationAmount` and `operationCurrency` for anything else.
+	 */
 	metadata?: Record<string, unknown>;
 }
 
-export interface AccountData {
+interface AccountBase {
 	/** Stable unique key, e.g. "binance" or "monobank:abc123". */
 	key: string;
 	name: string;
@@ -84,11 +103,24 @@ export interface AccountData {
 	currency: string;
 	accountType: AccountType;
 	group?: string;
-	holdings?: HoldingsSnapshot;
-	transactions?: CashTransaction[];
-	/** TRANSACTIONS accounts: own-funds balance reported by the source right now. */
-	currentBalance?: Dec;
 }
+
+/** A balance snapshot: every run writes today's. */
+export interface HoldingsAccount extends AccountBase {
+	holdings: HoldingsSnapshot;
+	transactions?: never;
+	currentBalance?: never;
+}
+
+/** Operations: new ones are imported once. */
+export interface TransactionsAccount extends AccountBase {
+	transactions: CashTransaction[];
+	/** Own-funds balance reported by the source right now. */
+	currentBalance?: Dec;
+	holdings?: never;
+}
+
+export type AccountData = HoldingsAccount | TransactionsAccount;
 
 /** A Wealthfolio rule that sorts spending into a category when a regex matches the note. */
 export interface SpendingRule {

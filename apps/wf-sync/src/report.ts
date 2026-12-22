@@ -7,6 +7,7 @@
 
 import { abs, add, type Dec, toNumber } from './decimal.ts';
 import { arr, path, str } from './json.ts';
+import { originalOf } from './wealthfolio.ts';
 
 const MONTHS_BACK = 11;
 const PAGE = 200;
@@ -76,11 +77,10 @@ function addCharge(
 	// A foreign charge stays in the vendor's currency. In the card's own currency what left the
 	// card can differ from the bank's operation amount, and only the former matches the statement.
 	const card = str(path(item, 'currency')) ?? '?';
-	const vendor = str(path(item, 'metadata', 'operationCurrency'));
-	const charged =
-		vendor && vendor !== card ? str(path(item, 'metadata', 'operationAmount')) : undefined;
-	const amount = abs(charged ?? str(path(item, 'amount')) ?? '0');
-	const currency = charged ? vendor! : card;
+	const original = originalOf(item);
+	const foreign = original?.currency === card ? undefined : original;
+	const amount = abs(foreign?.amount ?? str(path(item, 'amount')) ?? '0');
+	const currency = foreign?.currency ?? card;
 	const month = (str(path(item, 'activityDate')) ?? '').slice(0, 7);
 
 	const key = `${currency} ${name}`;

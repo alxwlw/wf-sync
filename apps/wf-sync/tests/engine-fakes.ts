@@ -5,7 +5,14 @@ import { join } from 'node:path';
 import type { Config } from '../src/config.ts';
 import { Connector } from '../src/connectors/base.ts';
 import { type AccountData, HoldingsSnapshot, type SpendingRule } from '../src/models.ts';
+import type { NewWfActivity } from '../src/wealthfolio.ts';
 import { json, mockServer } from './helpers.ts';
+
+/** An activity as Wealthfolio returns it: metadata is sent as a string and comes back as an object. */
+export function storedActivity(activity: NewWfActivity): Record<string, unknown> {
+	const { metadata } = activity;
+	return { ...activity, metadata: metadata === undefined ? null : JSON.parse(metadata) };
+}
 
 /** In-memory fake of the parts of the Wealthfolio API wf-sync uses. */
 export function fakeWealthfolio() {
@@ -18,6 +25,7 @@ export function fakeWealthfolio() {
 		modes: [] as any[],
 		spending: { enabled: true, accountIds: ['enrolled-by-hand'] },
 		rules: [] as any[],
+		categories: [] as { id: string; name: string; parentId: string | null }[],
 	};
 	let n = 0;
 	/** Set → the next bulk write holding a key with this prefix fails. */
@@ -88,6 +96,22 @@ export function fakeWealthfolio() {
 			return json(db.spending);
 		}
 		if (p === '/spending/rules/upsert') return (db.rules.push(body), json(body));
+		if (p === '/taxonomies/spending_categories') return json({ categories: db.categories });
+		if (p === '/spending/cash-activities/search') {
+			const { categoryIds, activityTypes, startDate, offset, limit } = body as any;
+			const items = db.activities.flatMap((a) => {
+				if (!db.spending.accountIds.includes(a.accountId)) return [];
+				if (!activityTypes.includes(a.activityType) || a.activityDate < startDate) return [];
+				// The real server applies its rules when a record arrives; this fake does it here.
+				const categoryId = db.rules.find((r) =>
+					new RegExp(r.pattern).test(a.notes ?? ''),
+				)?.categoryId;
+				if (!categoryIds.includes(categoryId)) return [];
+				const assignments = [{ taxonomyId: 'spending_categories', categoryId }];
+				return [{ ...storedActivity(a), assignments }];
+			});
+			return json({ items: items.slice(offset, offset + limit) });
+		}
 		if (p === '/market-data/quotes/latest') return json({});
 		if (p === '/market-data/sync') return new Response(null, { status: 200 });
 		if (p.startsWith('/market-data/quotes/'))

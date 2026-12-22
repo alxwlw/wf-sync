@@ -243,22 +243,19 @@ export class MonobankConnector extends Connector {
 			currency,
 			description: this.categories ? `${note} ${mccTag(it.mcc)}` : note,
 			balanceAfter: fromUnits(it.balance - acc.creditLimit, 2),
-			mcc: it.mcc,
+			transfer: isOwnTransfer
+				? { group: pairGroup ?? `monobank:${Math.floor(it.time / 60)}:${Math.abs(it.amount)}` }
+				: undefined,
+			original: {
+				amount: fromUnits(it.operationAmount, 2),
+				currency: CURRENCIES[it.currencyCode] ?? String(it.currencyCode),
+			},
 			metadata: {
 				hold: it.hold,
 				mcc: it.mcc,
-				operationAmount: fromUnits(it.operationAmount, 2),
-				operationCurrency: CURRENCIES[it.currencyCode] ?? it.currencyCode,
 				cashback: fromUnits(it.cashbackAmount, 2),
 				commission: fromUnits(it.commissionRate, 2),
 				counterName: it.counterName,
-				...(isOwnTransfer
-					? {
-							transfer: true,
-							transferGroup:
-								pairGroup ?? `monobank:${Math.floor(it.time / 60)}:${Math.abs(it.amount)}`,
-						}
-					: {}),
 			},
 		};
 	}
