@@ -40,7 +40,7 @@ const STALE_QUOTE_DAYS = 4;
 function assertOneKind(
 	accounts: { name: string; holdings?: unknown; transactions?: unknown }[],
 ): void {
-	const both = accounts.find((a) => a.holdings !== undefined && a.transactions !== undefined);
+	const both = accounts.find((a) => a.holdings && a.transactions);
 	if (both) {
 		throw new Error(
 			`Account "${both.name}" has both holdings and transactions: return one of them`,

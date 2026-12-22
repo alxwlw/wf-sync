@@ -289,6 +289,48 @@ describe('engine', () => {
 				{ cashBalances: { USD: '1' } },
 			]);
 		});
+
+		/** Returns the account as it is: StaticConnector would turn a null list into undefined. */
+		const plugin = (id: string, account: object) => {
+			class Plugin extends Connector {
+				async fetch(): Promise<AccountData[]> {
+					return [account as AccountData];
+				}
+			}
+			return new Plugin(id, 'x', undefined, {}, ctx());
+		};
+
+		test('a null snapshot beside operations is not set: the operations are imported', async () => {
+			const s = await run([
+				plugin('nosnap', {
+					...snapshot('nosnap', 'No snapshot'),
+					holdings: null,
+					transactions: [{ ...operation, id: 'n1' }],
+				}),
+			]);
+			expect(s.failed).toEqual([]);
+			expect(s.ok).toEqual(['nosnap']);
+			const [account] = written('nosnap');
+			expect(account.trackingMode).toBe('TRANSACTIONS');
+			expect(
+				wf.db.activities
+					.filter((x) => x.accountId === account.id)
+					.map((x) => [x.sourceRecordId, x.activityType, x.amount]),
+			).toEqual([['n1', 'WITHDRAWAL', '1']]);
+		});
+
+		test('a null list of operations beside a snapshot is not set: the snapshot is written', async () => {
+			const s = await run([
+				plugin('noops', { ...snapshot('noops', 'No operations'), transactions: null }),
+			]);
+			expect(s.failed).toEqual([]);
+			expect(s.ok).toEqual(['noops']);
+			const [account] = written('noops');
+			expect(account.trackingMode).toBe('HOLDINGS');
+			expect(wf.db.snapshots.filter((x) => x.accountId === account.id)).toMatchObject([
+				{ cashBalances: { USD: '1' } },
+			]);
+		});
 	});
 
 	test('dry run writes nothing', async () => {
