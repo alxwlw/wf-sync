@@ -384,7 +384,8 @@ export class SyncEngine {
 
 	private async importTransactions(accountId: string, a: AccountData): Promise<number> {
 		const now = new Date();
-		const known = this.state.books[a.key];
+		// Without a book Wealthfolio is asked first: a lost state file is not a first import.
+		const known = this.state.books[a.key] ?? (await this.restoreBook(accountId, a, undefined, now));
 		let plan = settle(known, a, now);
 		try {
 			await this.writeEntries(accountId, a, plan.entries);

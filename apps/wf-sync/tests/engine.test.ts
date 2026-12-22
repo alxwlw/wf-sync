@@ -570,6 +570,33 @@ describe('engine', () => {
 			expect(ids('renumber')).toEqual(['opening', 'adj-1', 'adj-2']);
 		});
 
+		test('a lost state.json does not book the opening balance twice', async () => {
+			const pass = account('zero');
+			// The opening balance is zero here, so no record holds it.
+			await pass({ transactions: [op('a', 10, '100', '100')] });
+			rmSync(join(dir, 'zero.json'));
+			const summary = await pass({ transactions: [op('b', 11, '-20', '80')] });
+			expect(summary.failed).toEqual([]);
+
+			expect(cash('zero')).toBe(80);
+			expect(ids('zero')).toEqual(['a', 'b']);
+		});
+
+		test('a new account asks Wealthfolio once', async () => {
+			const pass = account('asks');
+			const searches = async (currentBalance: string) => {
+				const from = wf.calls.length;
+				const said = warnings('asks');
+				const summary = await pass({ transactions: [], currentBalance });
+				expect(summary.failed).toEqual([]);
+				expect(said()).toEqual([]);
+				return wf.calls.slice(from).filter((c) => c.path === '/api/v1/activities/search').length;
+			};
+
+			expect(await searches('70')).toBe(1);
+			expect(await searches('70')).toBe(0);
+		});
+
 		test('a second refusal in a row fails the connector', async () => {
 			const pass = account('refused');
 			// The key is taken by a record of another account, so reading this one does not show it.

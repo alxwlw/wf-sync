@@ -124,12 +124,12 @@ refused: wf-sync does not start.
 4. Holdings accounts get today's snapshot (one per day, updated in place); one coin is one asset across
    all accounts.
 5. Transactions accounts get only new operations, deduplicated by operation id and `idempotencyKey`.
-   After a lost `state.json` or a crash mid-write, operations already in Wealthfolio are skipped, not
-   duplicated; the Monobank cursor moves only after a successful write. An id is remembered while the
-   source keeps returning the operation and for at least 120 days after the last such run. An operation
-   that comes back after its id was dropped is not written again, but its amount is added to the balance
-   again, and the next check against the source's balance writes a false adjustment of the opposite sign,
-   flagged _needs review_: delete that adjustment, not the operation.
+   The Monobank cursor moves only after a successful write. An id is remembered while the source keeps
+   returning the operation and for at least 120 days after the last such run; an operation that comes back
+   later is not written a second time and leaves the balance as it is. After a lost `state.json` or a
+   write cut off midway, the balance is recalculated from the records Wealthfolio holds. If a record of
+   wf-sync was changed or deleted by hand, such a recalculation adds an adjustment for the difference,
+   flagged _needs review_.
 
 ### Prices
 
