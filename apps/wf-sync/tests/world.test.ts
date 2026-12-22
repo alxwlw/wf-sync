@@ -138,21 +138,28 @@ describe('the process', () => {
 		expect(code).toBe(0);
 	});
 
-	test.each(['SIGTERM', 'SIGINT'] as const)(
-		'%s stops the daemon, which reads its environment and writes to both streams',
-		async (signal) => {
+	// One config is named by WF_SYNC_CONFIG, the other is found under the default name.
+	test.each([
+		{ signal: 'SIGTERM', file: 'wf.yaml', named: true },
+		{ signal: 'SIGINT', file: 'config.yaml', named: false },
+	] as const)(
+		'$signal stops the daemon over $file, which reads its environment and writes to both streams',
+		async ({ signal, file, named }) => {
 			const refusing = Bun.serve({
 				port: 0,
 				fetch: () => new Response('no', { status: 401 }),
 			});
 			const dir = mkdtempSync(join(tmpdir(), 'wfsync-process-'));
-			// Not the default name, and a password from the environment: it needs both.
-			const config = join(dir, 'wf.yaml');
+			// The password comes from the environment in both.
+			const config = join(dir, file);
 			await Bun.write(
 				config,
 				`wealthfolio: { url: http://localhost:${refusing.port}, password: '\${WF_PASSWORD}' }\nconnectors: []\n`,
 			);
-			const child = spawn(['daemon'], dir, { WF_SYNC_CONFIG: config, WF_PASSWORD: 'pw' });
+			const child = spawn(['daemon'], dir, {
+				WF_PASSWORD: 'pw',
+				...(named && { WF_SYNC_CONFIG: config }),
+			});
 			try {
 				const printed = { out: '', err: '' };
 				let asked = false;
