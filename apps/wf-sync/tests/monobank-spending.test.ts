@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 
 import {
 	MonobankConnector,
@@ -84,7 +84,6 @@ describe('monobank statement to spending report', () => {
 	};
 
 	beforeAll(async () => {
-		setSystemTime(NOW);
 		wf.db.categories = [
 			{ id: 'cat_bills', name: 'Bills', parentId: null },
 			{ id: 'cat_bills_software', name: 'Software', parentId: 'cat_bills' },
@@ -103,11 +102,12 @@ describe('monobank statement to spending report', () => {
 			{ token: 't', jars: false },
 			ctx(state.connector('bank'), world),
 		);
-		summary = await new SyncEngine(config, state, client, new TablePrices(), log).run([connector]);
+		summary = await new SyncEngine(config, state, client, new TablePrices(), world, log).run([
+			connector,
+		]);
 		table = await spendingReport(client, 'Bills', NOW);
 	});
 	afterAll(() => {
-		setSystemTime();
 		rmSync(dir, { recursive: true, force: true });
 	});
 

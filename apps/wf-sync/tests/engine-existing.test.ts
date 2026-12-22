@@ -4,16 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import {
-	afterAll,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	setSystemTime,
-	spyOn,
-	test,
-} from 'bun:test';
+import { afterAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 
 import type { Connector } from '../src/connectors/base.ts';
 import { SyncEngine } from '../src/engine.ts';
@@ -21,7 +12,7 @@ import { createLogger } from '../src/log.ts';
 import { type AccountData, HoldingsSnapshot, type TrackingMode } from '../src/models.ts';
 import { State } from '../src/state.ts';
 import { makeConfig, StaticConnector } from './engine-fakes.ts';
-import { NOW } from './fake-world.ts';
+import { FakeWorld, NOW } from './fake-world.ts';
 import { ctx } from './helpers.ts';
 import { MemoryWealthfolio } from './memory-wealthfolio.ts';
 import { TablePrices } from './table-prices.ts';
@@ -31,12 +22,9 @@ describe('what Wealthfolio already holds', () => {
 	const dir = mkdtempSync(join(tmpdir(), 'wfsync-existing-'));
 	const config = makeConfig(dir);
 	const log = createLogger('test');
+	const world = new FakeWorld();
 
-	beforeAll(() => {
-		setSystemTime(NOW);
-	});
 	afterAll(() => {
-		setSystemTime();
 		rmSync(dir, { recursive: true, force: true });
 	});
 	beforeEach(() => {
@@ -44,9 +32,14 @@ describe('what Wealthfolio already holds', () => {
 	});
 	const file = (name: string) => join(dir, `held-${name}.json`);
 	const pass = (stateFile: string, connector: Connector) =>
-		new SyncEngine({ ...config, stateFile }, new State(stateFile), wf, new TablePrices(), log).run([
-			connector,
-		]);
+		new SyncEngine(
+			{ ...config, stateFile },
+			new State(stateFile),
+			wf,
+			new TablePrices(),
+			world,
+			log,
+		).run([connector]);
 	const connector = (id: string, account: AccountData) => {
 		const c = new StaticConnector(id, 'x', undefined, {}, ctx());
 		c.accounts = [account];

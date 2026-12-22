@@ -61,13 +61,15 @@ async function main(): Promise<number> {
 				return 1;
 			}
 			await wf.login();
-			console.log(await spendingReport(wf, category));
+			console.log(await spendingReport(wf, category, realWorld.now()));
 			return 0;
 		}
 		case 'dry-run': {
-			const engine = new SyncEngine(config, state, wf, prices, log);
+			const engine = new SyncEngine(config, state, wf, prices, realWorld, log);
 			const built = await buildConnectors(config, state, realWorld, log);
-			const summary = await engine.run(built.connectors, { dryRun: true });
+			const summary = await engine.run(built.connectors, {
+				dryRun: (line) => console.log(line),
+			});
 			summary.failed.unshift(...built.failed);
 			report(summary, log);
 			return summary.failed.length ? 2 : 0;
@@ -106,7 +108,7 @@ async function main(): Promise<number> {
 	}
 
 	async function runOnce(): Promise<RunSummary> {
-		const engine = new SyncEngine(config, state, wf, prices, log);
+		const engine = new SyncEngine(config, state, wf, prices, realWorld, log);
 		const built = await buildConnectors(config, state, realWorld, log);
 		const summary = await engine.run(built.connectors);
 		summary.failed.unshift(...built.failed);

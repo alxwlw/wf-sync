@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 
 import { SyncEngine } from '../src/engine.ts';
 import { createLogger } from '../src/log.ts';
@@ -27,11 +27,7 @@ describe('requests to Wealthfolio', () => {
 	// Not the currency of the fixtures: the request below has to take it from here.
 	const config = { ...makeConfig(dir), baseCurrency: 'EUR' };
 
-	beforeAll(() => {
-		setSystemTime(NOW);
-	});
 	afterAll(() => {
-		setSystemTime();
 		rmSync(dir, { recursive: true, force: true });
 	});
 
@@ -126,6 +122,7 @@ describe('requests to Wealthfolio', () => {
 			state,
 			client,
 			new TablePrices(),
+			world,
 			createLogger('test'),
 		).run([exchange, bank]);
 		expect(summary.failed).toEqual([]);

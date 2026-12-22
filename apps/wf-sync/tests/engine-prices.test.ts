@@ -4,16 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import {
-	afterAll,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	setSystemTime,
-	spyOn,
-	test,
-} from 'bun:test';
+import { afterAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 
 import type { Config } from '../src/config.ts';
 import { SyncEngine } from '../src/engine.ts';
@@ -21,7 +12,7 @@ import type { Logger } from '../src/log.ts';
 import { type AccountData, HoldingsSnapshot, type Position } from '../src/models.ts';
 import { State } from '../src/state.ts';
 import { makeConfig, StaticConnector } from './engine-fakes.ts';
-import { NOW } from './fake-world.ts';
+import { FakeWorld, NOW } from './fake-world.ts';
 import { ctx } from './helpers.ts';
 import { MemoryWealthfolio } from './memory-wealthfolio.ts';
 import { TablePrices } from './table-prices.ts';
@@ -36,6 +27,7 @@ describe('prices in a pass', () => {
 	let warnings: string[];
 	let infos: string[];
 	let made = 0;
+	const world = new FakeWorld();
 	const log: Logger = {
 		debug: () => {},
 		info: (m) => infos.push(m),
@@ -44,11 +36,7 @@ describe('prices in a pass', () => {
 		child: () => log,
 	};
 
-	beforeAll(() => {
-		setSystemTime(NOW);
-	});
 	afterAll(() => {
-		setSystemTime();
 		rmSync(dir, { recursive: true, force: true });
 	});
 	beforeEach(() => {
@@ -69,7 +57,7 @@ describe('prices in a pass', () => {
 	const pass = (...accounts: AccountData[]) => {
 		const c = new StaticConnector('static', 'x', undefined, {}, ctx());
 		c.accounts = accounts;
-		return new SyncEngine(config, state, wf, new TablePrices(), log).run([c]);
+		return new SyncEngine(config, state, wf, new TablePrices(), world, log).run([c]);
 	};
 	/** A MARKET asset both sides already know, first seen that long ago. */
 	const known = (symbol: string, age: number) => {
@@ -102,7 +90,7 @@ describe('prices in a pass', () => {
 		c.accounts = [account('Wallet', { symbol: 'NIL', quantity: '4' })];
 		const prices = new TablePrices({ tickers: { gate: { 'NIL/USDT': 0.5 } } });
 
-		await new SyncEngine(config, state, wf, prices, log).run([c]);
+		await new SyncEngine(config, state, wf, prices, world, log).run([c]);
 
 		expect(warnings).toEqual([]);
 	});
@@ -140,7 +128,7 @@ describe('prices in a pass', () => {
 		c.fetch = async () => returned;
 		const before = structuredClone(returned);
 
-		const summary = await new SyncEngine(config, state, wf, new TablePrices(), {
+		const summary = await new SyncEngine(config, state, wf, new TablePrices(), world, {
 			...log,
 			debug: (m) => debug.push(m),
 		}).run([c]);
@@ -193,7 +181,9 @@ describe('prices in a pass', () => {
 		c.accounts = [account('Wallet', { symbol: 'XYZ', quantity: '4' })];
 
 		// A dry run changes no quote mode, so the asset is still MARKET when it is warned about.
-		await new SyncEngine(config, state, wf, new TablePrices(), log).run([c], { dryRun: true });
+		await new SyncEngine(config, state, wf, new TablePrices(), world, log).run([c], {
+			dryRun: () => {},
+		});
 
 		expect(warnings).toEqual([
 			'Wallet: no USD price found for XYZ; relying on Wealthfolio market data',
@@ -281,7 +271,7 @@ describe('prices in a pass', () => {
 	/** The mode of an asset as the next process would read it. */
 	const saved = (symbol: string) => new State(config.stateFile).assets[symbol]?.mode;
 	/** A pass without connectors: nothing but the audit of assets can change or save the state. */
-	const audit = () => new SyncEngine(config, state, wf, new TablePrices(), log).run([]);
+	const audit = () => new SyncEngine(config, state, wf, new TablePrices(), world, log).run([]);
 
 	test('a coin added to manual_symbols later is switched on the next run', async () => {
 		config.pricing = { manualSymbols: ['WBT'], exchanges: [] };
@@ -385,7 +375,9 @@ describe('prices in a pass', () => {
 		config.pricing = { manualSymbols: ['WBT'], exchanges: [] };
 		known('WBT', 0);
 
-		await new SyncEngine(config, state, wf, new TablePrices(), log).run([], { dryRun: true });
+		await new SyncEngine(config, state, wf, new TablePrices(), world, log).run([], {
+			dryRun: () => {},
+		});
 
 		expect(wf.calls).toEqual([]);
 		expect(existsSync(config.stateFile)).toBe(false);
