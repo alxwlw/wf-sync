@@ -146,8 +146,10 @@ describe('prices in a pass', () => {
 			transactions: [],
 		};
 		const second = account('Second', { symbol: 'BBB', quantity: '5', priceUsd: 7 });
-		c.accounts = [first, bank, second];
-		const before = structuredClone(c.accounts);
+		const returned = [first, bank, second];
+		// The engine gets these very objects, not the clones StaticConnector hands out.
+		c.fetch = async () => returned;
+		const before = structuredClone(returned);
 
 		const summary = await new SyncEngine(config, state, wf, new TablePrices(), {
 			...log,
@@ -160,9 +162,7 @@ describe('prices in a pass', () => {
 		]);
 		expect(debug).toEqual(['First: dust 0.1 LOW (~$0.40) skipped']);
 		expect(summary.totalUsd).toBe(41);
-		expect(c.accounts).toEqual(before);
-		expect(c.accounts[0]).toBe(first);
-		expect(first.holdings!.positions).toHaveLength(2);
+		expect(returned).toEqual(before);
 	});
 
 	test('one coin in two accounts gets one quote, at the first price', async () => {
