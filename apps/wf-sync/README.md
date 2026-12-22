@@ -77,7 +77,7 @@ cd apps/wf-sync
 bun src/cli.ts check
 bun src/cli.ts run                # one pass; exit code 2 if a connector failed
 bun src/cli.ts daemon             # a pass every interval_minutes
-bun src/cli.ts dry-run            # fetch and print, write nothing
+bun src/cli.ts dry-run            # what would be written, nothing goes to Wealthfolio
 bun src/cli.ts report Infra       # a top-level category per subcategory and month, as charged
 ```
 
@@ -111,18 +111,24 @@ save can also come from `check` or `dry-run`, because the Monobank connector not
 in this file. The copy comes from the first conversion; a later one does not refresh it. From this version on,
 a file written by a newer version is refused: wf-sync does not start.
 
-To go back to an older image:
+To go back to an older image, with the Docker Compose setup above:
 
-1. Stop the wf-sync container.
-2. In Wealthfolio, delete the records with the note `Balance adjustment (wf-sync)` that the newer version
-   added; keep all other records. The file time of `state.json.v1` is the time of the conversion. Each record
-   is dated at the run that added it, so look from a minute before that time: the converting run dates its
-   records just before it saves the file. The older version does not know these records and would add the
-   same differences a second time.
-3. Copy `state.json.v1` over `state.json`. This step is mandatory: older images do not refuse the converted
-   file, they just find no saved balances in it.
-4. Start the older image.
-5. After its first run, compare the balances in Wealthfolio with your bank or exchange.
+1. Stop wf-sync: `docker compose stop wf-sync`.
+2. Print the time of `state.json.v1`. It is in UTC, so convert it to the time zone you see in Wealthfolio:
+   `docker compose run --rm --entrypoint sh wf-sync -c 'date -u -r data/state.json.v1'`
+3. In Wealthfolio, delete every record with the note `Balance adjustment (wf-sync)` dated after that time,
+   whichever version wrote it. Keep all other records. If in doubt about one, keep it: step 6 finds one too
+   many, but the older image may never write a missing one again.
+4. Put the old file back. Do not skip this: older images do not refuse the converted file, they just find no
+   saved balances in it.
+   `docker compose run --rm --entrypoint sh wf-sync -c 'cp data/state.json.v1 data/state.json'`
+5. Start the older image and wait for the end of its first run: `Done:` in the log, with no `failed` after it.
+6. Compare the balance of each Transactions account (a Monobank card, say) with your bank's, without the credit
+   limit. If they differ:
+   - An adjustment took out exactly what is missing, or added exactly what is too much: it probably counts
+     twice. Delete one such record.
+   - Otherwise add the difference by hand: a withdrawal if Wealthfolio shows too much, a deposit if too little.
+     If a later upgrade leaves the balance off by this amount, delete the record you added.
 
 ## How a run works
 
