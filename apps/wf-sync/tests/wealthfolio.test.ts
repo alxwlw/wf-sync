@@ -431,6 +431,14 @@ describe('the HTTP client', () => {
 			},
 		);
 
+		test('a read is tried three times before it fails', async () => {
+			handler = unavailable;
+
+			await expect(client().accounts()).rejects.toThrow('HTTP 503 for GET /accounts');
+
+			expect(sent()).toHaveLength(3);
+		});
+
 		test('a snapshot is sent again', async () => {
 			let failures = 1;
 			handler = () => (failures-- > 0 ? unavailable() : new Response(null, { status: 200 }));
@@ -478,6 +486,17 @@ describe('the HTTP client', () => {
 				expect(error.message).toBe((error.cause as Error).message);
 			},
 		);
+
+		test('the text of the refused rows is cut to 500 characters', async () => {
+			const errors = [{ message: 'x'.repeat(600) }];
+			answer({ created: [], errors });
+
+			const error = await write();
+
+			expect(error.message).toBe(
+				`Wealthfolio rejected activities: ${JSON.stringify(errors).slice(0, 500)}`,
+			);
+		});
 
 		test('another refusal of a row is an ordinary error', async () => {
 			answer({ created: [], errors: [{ action: 'create', message: 'Unknown account' }] });
