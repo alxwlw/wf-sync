@@ -61,6 +61,9 @@ export class FakeWorld implements World {
 	}
 
 	async fetch(url: string, init: WorldRequest): Promise<Response> {
+		// `new Request` takes this; the real fetch does not.
+		if (/^(GET|HEAD)$/i.test(init.method) && init.body !== undefined)
+			throw new TypeError('fetch() request with GET/HEAD method cannot have body.');
 		const server = this.servers[new URL(url).host];
 		if (!server) throw new Error(`No server in the fake world for ${url}`);
 		return server.answer(new Request(url, init));

@@ -33,6 +33,25 @@ describe('the fake world', () => {
 		);
 	});
 
+	test.each(['GET', 'HEAD', 'get'])(
+		'%s with a body is refused, as fetch refuses it, and no server hears of it',
+		async (method) => {
+			const server = fakeServer(() => new Response());
+			const world = new FakeWorld({ servers: { 'api.example.com': server } });
+
+			const refused = await world
+				.fetch('https://api.example.com/x', { ...get, method, body: '{}' })
+				.catch((e: Error) => e);
+
+			expect(refused).toBeInstanceOf(TypeError);
+			expect(refused).toHaveProperty(
+				'message',
+				'fetch() request with GET/HEAD method cannot have body.',
+			);
+			expect(server.calls).toEqual([]);
+		},
+	);
+
 	test('a handler that throws is a network failure', async () => {
 		const server = fakeServer(() => {
 			throw new Error('connection reset');

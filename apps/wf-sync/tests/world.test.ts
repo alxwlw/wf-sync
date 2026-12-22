@@ -50,6 +50,19 @@ describe('the real world', () => {
 		expect(await res.json()).toEqual({ method: 'PUT', key: 'k', body: 'as is' });
 	});
 
+	// The fake world has to refuse the same.
+	test.each(['GET', 'HEAD', 'get'])('fetch refuses %s with a body', async (method) => {
+		const refused = await realWorld
+			.fetch(at('/echo'), { ...get, method, body: '{}', timeoutMs: 5000 })
+			.catch((e: Error) => e);
+
+		expect(refused).toBeInstanceOf(TypeError);
+		expect(refused).toHaveProperty(
+			'message',
+			'fetch() request with GET/HEAD method cannot have body.',
+		);
+	});
+
 	// Caught by hand: `expect().rejects` on a promise that never settles outlives the test's timeout.
 	test('fetch gives up after its timeout, while the body is read too', async () => {
 		const silent = await realWorld.fetch(at('/silent'), get).catch((e: Error) => e.name);
@@ -106,10 +119,10 @@ describe('the process', () => {
 	const CLI = join(import.meta.dir, '../src/cli.ts');
 
 	/** `bun src/cli.ts …` as the image runs it. It dies with this runner, and after 20 s in any case. */
-	const spawn = (args: string[], cwd: string) =>
+	const spawn = (args: string[], cwd: string, env: Record<string, string> = {}) =>
 		Bun.spawn([process.execPath, '--no-orphans', CLI, ...args], {
 			cwd,
-			env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' },
+			env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...env },
 			stdout: 'pipe',
 			stderr: 'pipe',
 			timeout: 20_000,
@@ -126,33 +139,42 @@ describe('the process', () => {
 	});
 
 	test.each(['SIGTERM', 'SIGINT'] as const)(
-		'%s stops the daemon',
+		'%s stops the daemon, which reads its environment and writes to both streams',
 		async (signal) => {
 			const refusing = Bun.serve({
 				port: 0,
 				fetch: () => new Response('no', { status: 401 }),
 			});
 			const dir = mkdtempSync(join(tmpdir(), 'wfsync-process-'));
+			// Not the default name, and a password from the environment: it needs both.
+			const config = join(dir, 'wf.yaml');
 			await Bun.write(
-				join(dir, 'config.yaml'),
-				`wealthfolio: { url: http://localhost:${refusing.port}, password: pw }\nconnectors: []\n`,
+				config,
+				`wealthfolio: { url: http://localhost:${refusing.port}, password: '\${WF_PASSWORD}' }\nconnectors: []\n`,
 			);
-			const child = spawn(['daemon'], dir);
+			const child = spawn(['daemon'], dir, { WF_SYNC_CONFIG: config, WF_PASSWORD: 'pw' });
 			try {
-				let printed = '';
-				const decoder = new TextDecoder();
-				const read = async (stream: ReadableStream<Uint8Array>) => {
-					let asked = false;
+				const printed = { out: '', err: '' };
+				let asked = false;
+				const read = async (name: 'out' | 'err', stream: ReadableStream<Uint8Array>) => {
+					const decoder = new TextDecoder();
 					for await (const chunk of stream) {
-						printed += decoder.decode(chunk);
-						if (!asked && printed.includes('Run failed:')) {
+						printed[name] += decoder.decode(chunk, { stream: true });
+						// In either stream: a line in the wrong one fails below, not at the time limit.
+						if (!asked && printed[name].includes('Run failed:')) {
 							asked = true;
 							child.kill(signal);
 						}
 					}
 				};
-				const [code] = await Promise.all([child.exited, read(child.stderr), read(child.stdout)]);
-				expect(printed).toContain('Stopping after the current run…');
+				const [code] = await Promise.all([
+					child.exited,
+					read('out', child.stdout),
+					read('err', child.stderr),
+				]);
+				expect(printed.err).toContain('Run failed:');
+				expect(printed.out).toContain('Daemon started, interval 60 min');
+				expect(printed.out).toContain('Stopping after the current run…');
 				expect(code).toBe(0);
 			} finally {
 				child.kill('SIGKILL');
