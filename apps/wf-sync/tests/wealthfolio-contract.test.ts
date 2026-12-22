@@ -244,11 +244,16 @@ describe.each([
 
 	test('joining twice is fine', async () => {
 		const id = await reported();
+		const second = await newAccount(jar.key);
+		await wf.joinSpendingReports(second.id);
 		await wf.joinSpendingReports(id);
 		await wf.addEntries(id, card, [operation('a', '-7', { description: 'Market' })]);
+		await wf.addEntries(second.id, jar, [operation('a', '-9', { description: 'Market' })]);
 
+		// Neither a repeated join nor the join of another account takes one out.
 		expect((await wf.charges(['cat_groceries'], since)).map((c) => c.charged.amount)).toEqual([
 			'7',
+			'9',
 		]);
 	});
 
