@@ -409,7 +409,8 @@ describe('engine', () => {
 			wf.calls.length = 0;
 			await run(c);
 			expect(wf.rules.at(-1)).toEqual(c.rules[0]!);
-			expect(wf.calls.indexOf('putSpendingRule')).toBeGreaterThan(wf.calls.indexOf('addEntries'));
+			const writes = wf.calls.filter((x) => x === 'addEntries' || x === 'putSpendingRule');
+			expect(writes).toEqual(['addEntries', 'putSpendingRule']);
 		});
 
 		test('later runs leave what you changed in the UI, until the rule table changes', async () => {
