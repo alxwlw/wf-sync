@@ -13,8 +13,10 @@ export {
 	type AccountData,
 	type AccountType,
 	type CashTransaction,
+	type HoldingsAccount,
 	HoldingsSnapshot,
 	type Money,
 	type Position,
 	type SpendingRule,
+	type TransactionsAccount,
 } from './models.ts';

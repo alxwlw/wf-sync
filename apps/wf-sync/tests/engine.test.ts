@@ -17,6 +17,7 @@ import { Connector } from '../src/connectors/base.ts';
 import { SyncEngine } from '../src/engine.ts';
 import { createLogger } from '../src/log.ts';
 import { type AccountData, type CashTransaction, HoldingsSnapshot } from '../src/models.ts';
+import type { HoldingsAccount, TransactionsAccount } from '../src/sdk.ts';
 import { State } from '../src/state.ts';
 import { WealthfolioClient } from '../src/wealthfolio.ts';
 import {
@@ -220,6 +221,74 @@ describe('engine', () => {
 		]);
 		expect(s.failed).toEqual([{ id: 'broken', error: 'boom' }]);
 		expect(s.ok).toEqual(['ok']);
+	});
+
+	describe('an account is a snapshot or operations', () => {
+		const snapshot = (key: string, name: string): HoldingsAccount => ({
+			key,
+			name,
+			currency: 'USD',
+			accountType: 'CASH',
+			holdings: Object.assign(new HoldingsSnapshot(), { cash: { USD: '1' } }),
+		});
+		/** The types reject such an account; a plugin is loaded without them and can return one. */
+		const both = (key: string, transactions: CashTransaction[]) =>
+			({ ...snapshot(key, 'Both'), transactions }) as unknown as AccountData;
+		const connector = (id: string, ...accounts: AccountData[]) => {
+			const c = new StaticConnector(id, 'x', undefined, {}, ctx());
+			c.accounts = accounts;
+			return c;
+		};
+		const run = (connectors: Connector[], opts?: { dryRun?: boolean }) =>
+			new SyncEngine(config, new State(config.stateFile), client, log).run(connectors, opts);
+		const written = (prefix: string) =>
+			wf.db.accounts.filter((a) => a.providerAccountId.startsWith(prefix));
+		const failed = (id: string) => [
+			{ id, error: 'Account "Both" has both holdings and transactions: return one of them' },
+		];
+		const operation: CashTransaction = {
+			id: 'm1',
+			time: NOW,
+			amount: '-1',
+			currency: 'USD',
+		};
+
+		test('an account with both a snapshot and operations fails its connector, nothing of it is written', async () => {
+			const s = await run([
+				connector('mixed', snapshot('mixed:good', 'Good'), both('mixed:both', [operation])),
+				connector('ok2', snapshot('ok2', 'OK2')),
+			]);
+			expect(s.failed).toEqual(failed('mixed'));
+			expect(s.ok).toEqual(['ok2']);
+			expect(written('mixed:')).toEqual([]);
+			expect(written('ok2').map((a) => a.providerAccountId)).toEqual(['ok2']);
+		});
+
+		test('an empty list of operations beside a snapshot is both too', async () => {
+			const s = await run([connector('hollow', both('hollow:both', []))]);
+			expect(s.failed).toEqual(failed('hollow'));
+			expect(written('hollow:')).toEqual([]);
+		});
+
+		test('a dry run reports it as well', async () => {
+			const before = wf.calls.length;
+			const s = await run([connector('dryboth', both('dryboth', [operation]))], { dryRun: true });
+			expect(s.failed).toEqual(failed('dryboth'));
+			expect(wf.calls.length).toBe(before);
+		});
+
+		test('a field set to undefined is not set', async () => {
+			const s = await run([
+				connector('unset', { ...snapshot('unset', 'Unset'), transactions: undefined }),
+			]);
+			expect(s.failed).toEqual([]);
+			expect(s.ok).toEqual(['unset']);
+			const [account] = written('unset');
+			expect(account.trackingMode).toBe('HOLDINGS');
+			expect(wf.db.snapshots.filter((x) => x.accountId === account.id)).toMatchObject([
+				{ cashBalances: { USD: '1' } },
+			]);
+		});
 	});
 
 	test('dry run writes nothing', async () => {
@@ -449,7 +518,7 @@ describe('engine', () => {
 		const account = (key: string) => {
 			const cfg = { ...config, stateFile: join(dir, `${key}.json`) };
 			const connector = new StaticConnector(key, 'x', undefined, {}, ctx());
-			return (source: Pick<AccountData, 'transactions' | 'currentBalance'>) => {
+			return (source: Pick<TransactionsAccount, 'transactions' | 'currentBalance'>) => {
 				connector.accounts = [{ key, name: key, currency: 'UAH', accountType: 'CASH', ...source }];
 				return new SyncEngine(cfg, new State(cfg.stateFile), client, log).run([connector]);
 			};

@@ -33,6 +33,21 @@ export interface RunSummary {
 const DAY_MS = 86_400_000;
 const STALE_QUOTE_DAYS = 4;
 
+/**
+ * Plugins are loaded without a type check, so one can return an account of both kinds, and its
+ * operations would be dropped. The parameter is not AccountData: that type has no such account.
+ */
+function assertOneKind(
+	accounts: { name: string; holdings?: unknown; transactions?: unknown }[],
+): void {
+	const both = accounts.find((a) => a.holdings !== undefined && a.transactions !== undefined);
+	if (both) {
+		throw new Error(
+			`Account "${both.name}" has both holdings and transactions: return one of them`,
+		);
+	}
+}
+
 export interface BuiltConnectors {
 	connectors: Connector[];
 	/** Connectors whose type/plugin could not be loaded; reported, the rest still run. */
@@ -93,6 +108,7 @@ export class SyncEngine {
 		for (const c of connectors) {
 			try {
 				const accounts = await c.fetch();
+				assertOneKind(accounts);
 				fetched.push({ connector: c, accounts });
 			} catch (e) {
 				const msg = errorMessage(e);
@@ -149,7 +165,7 @@ export class SyncEngine {
 						this.log.info(
 							`[${connector.id}] ${a.name}: snapshot with ${holdings.length} position(s), cash ${fmtCash(a.holdings.cash)}`,
 						);
-					} else if (a.transactions) {
+					} else if (trackingMode(a) === 'TRANSACTIONS') {
 						summary.activities += await this.importTransactions(accountId, a);
 					}
 					summary.accounts++;

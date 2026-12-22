@@ -2,7 +2,7 @@
  * Data model shared by connectors and the sync engine.
  *
  * A connector returns AccountData[]; each one becomes (or updates) one
- * Wealthfolio account:
+ * Wealthfolio account. An account is one of two kinds, never both:
  *  - `holdings` set     → HOLDINGS tracking mode; every run writes today's
  *                         balance snapshot (positions + cash).
  *  - `transactions` set → TRANSACTIONS tracking mode; new cash operations are
@@ -92,7 +92,7 @@ export interface CashTransaction {
 	metadata?: Record<string, unknown>;
 }
 
-export interface AccountData {
+interface AccountBase {
 	/** Stable unique key, e.g. "binance" or "monobank:abc123". */
 	key: string;
 	name: string;
@@ -100,11 +100,24 @@ export interface AccountData {
 	currency: string;
 	accountType: AccountType;
 	group?: string;
-	holdings?: HoldingsSnapshot;
-	transactions?: CashTransaction[];
-	/** TRANSACTIONS accounts: own-funds balance reported by the source right now. */
-	currentBalance?: Dec;
 }
+
+/** A balance snapshot: every run writes today's. */
+export interface HoldingsAccount extends AccountBase {
+	holdings: HoldingsSnapshot;
+	transactions?: never;
+	currentBalance?: never;
+}
+
+/** Operations: new ones are imported once. */
+export interface TransactionsAccount extends AccountBase {
+	transactions: CashTransaction[];
+	/** Own-funds balance reported by the source right now. */
+	currentBalance?: Dec;
+	holdings?: never;
+}
+
+export type AccountData = HoldingsAccount | TransactionsAccount;
 
 /** A Wealthfolio rule that sorts spending into a category when a regex matches the note. */
 export interface SpendingRule {

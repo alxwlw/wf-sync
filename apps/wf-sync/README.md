@@ -230,14 +230,16 @@ connectors:
 `import … from 'wf-sync'` works from any folder: wf-sync registers the module before loading plugins. It
 exports `Connector`, `HoldingsSnapshot`, decimal helpers (`add`, `fromUnits`, …) and
 `requestJson`. Return a snapshot (`holdings`: positions + cash) or operations (`transactions` +
-`currentBalance`); the engine does accounts, assets, prices, dedupe, opening balance and reconciliation.
+`currentBalance`), never both: that is an error of the connector, and nothing of it is written on that
+pass. The engine does accounts, assets, prices, dedupe, opening balance and reconciliation.
 `this.stored(key, init)` is persistent per-connector state (cursors); `onSynced()` runs after a successful
 write.
 
 On an operation, `transfer: { group }` marks a move between your own accounts: both legs carry the same
 group, and without it the record counts as spending or income. `original: { amount, currency }` is the
-amount in the currency of the operation, which `wf-sync report` shows. `metadata` is kept with the record;
-wf-sync does not read it.
+amount in the currency of the operation: `wf-sync report` shows it when that currency differs from the
+currency of the account, and what left the account otherwise. `metadata` is kept with the record; wf-sync
+does not read it.
 
 ## Limits
 
