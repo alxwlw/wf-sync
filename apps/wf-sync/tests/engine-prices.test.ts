@@ -208,6 +208,33 @@ describe('prices in a pass', () => {
 		]);
 	});
 
+	const pricedInSecond = () => [
+		account('First', { symbol: 'XYZ', quantity: '4' }),
+		account('Second', { symbol: 'XYZ', quantity: '1', priceUsd: 5 }),
+	];
+
+	test('a coin wf-sync prices itself and another account prices is quoted from that one', async () => {
+		manual('XYZ');
+
+		await pass(...pricedInSecond());
+
+		expect(warnings).toEqual([
+			'First: no USD price found for XYZ; its quote comes from another account',
+		]);
+		expect(wf.prices).toEqual([{ assetId: coin('XYZ').id, usd: 5, at: NOW }]);
+	});
+
+	test('a MARKET coin priced in another account keeps the market text', async () => {
+		known('XYZ', HOUR);
+
+		await pass(...pricedInSecond());
+
+		expect(warnings).toEqual([
+			'First: no USD price found for XYZ; relying on Wealthfolio market data',
+		]);
+		expect(wf.prices).toEqual([]);
+	});
+
 	test('quotes are not asked for when no asset is due', async () => {
 		known('FRESH', HOUR);
 		manual('MINE');

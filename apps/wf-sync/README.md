@@ -272,9 +272,9 @@ does not read it, except two names that belong to `original`: do not use `operat
 pnpm exec moon run wf-sync:lint wf-sync:format wf-sync:typecheck wf-sync:test
 ```
 
-Tests run every connector against mocked APIs (exchanges, Zerion, TronGrid, mempool.space, Monobank). The
-engine runs on a Wealthfolio kept in memory, the REST client on a fake server, and one shared set of tests
-holds the two to the same behaviour. The price rules run on a table (`tests/table-prices.ts`),
+Tests run every connector that calls an API against a mocked one (exchanges, Zerion, TronGrid, mempool.space,
+Monobank). The engine runs on a Wealthfolio kept in memory, the REST client on a fake server, and one shared
+set of tests holds the two to the same behaviour. The price rules run on a table (`tests/table-prices.ts`),
 the network source of prices on fake answers. The engine was also checked against a locally built
 Wealthfolio server.
 

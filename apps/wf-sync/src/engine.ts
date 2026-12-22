@@ -132,7 +132,7 @@ export class SyncEngine {
 			f.accounts = f.accounts.map((a) => {
 				if (!a.holdings) return a;
 				const valued = valuation.snapshots[next++]!;
-				this.logLeftOut(a.name, valued);
+				this.logLeftOut(a.name, valued, valuation.prices);
 				summary.totalUsd += valued.totalUsd;
 				return { ...a, holdings: valued.holdings };
 			});
@@ -386,17 +386,24 @@ export class SyncEngine {
 		if (entries.length) await this.wf.addEntries(accountId, a, entries);
 	}
 
-	private logLeftOut(account: string, { dust, unpriced }: ValuedSnapshot): void {
+	private logLeftOut(
+		account: string,
+		{ dust, unpriced }: ValuedSnapshot,
+		prices: Map<string, number>,
+	): void {
 		for (const { symbol, quantity, usd } of dust) {
 			this.log.debug(`${account}: dust ${quantity} ${symbol} (~$${usd.toFixed(2)}) skipped`);
 		}
 		for (const symbol of unpriced) {
-			// A MARKET asset may still be priced by Wealthfolio (Yahoo); a MANUAL one keeps its last quote.
+			// A MARKET asset may still be priced by Wealthfolio (Yahoo). A MANUAL one is quoted with the
+			// price another account gave in this pass, and without one keeps its last quote.
 			const mode = this.state.assets[symbol]?.mode ?? newAssetMode(symbol, this.config);
 			const outlook =
-				mode === 'MANUAL'
-					? 'it is priced by wf-sync, so it gets no new quote'
-					: 'relying on Wealthfolio market data';
+				mode !== 'MANUAL'
+					? 'relying on Wealthfolio market data'
+					: prices.has(symbol)
+						? 'its quote comes from another account'
+						: 'it is priced by wf-sync, so it gets no new quote';
 			this.log.warn(`${account}: no USD price found for ${symbol}; ${outlook}`);
 		}
 	}
