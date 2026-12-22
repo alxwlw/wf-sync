@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, statSync, existsSync, writeFileSync } from 'node:fs';
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	existsSync,
+	writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -61,7 +69,12 @@ describe('state file', () => {
 		expect(readFileSync(copy, 'utf8')).toBe(original);
 		expect(statSync(copy).mode & 0o777).toBe(0o600);
 		expect(JSON.parse(readFileSync(file, 'utf8')).version).toBe(2);
+		// A copy removed by hand does not come back with the next save of the same run.
+		rmSync(copy);
+		state.save();
+		expect(existsSync(copy)).toBe(false);
 
+		writeFileSync(copy, original);
 		writeFileSync(file, JSON.stringify({ connectors: { other: {} } }));
 		new State(file).save();
 		expect(readFileSync(copy, 'utf8')).toBe(original);
