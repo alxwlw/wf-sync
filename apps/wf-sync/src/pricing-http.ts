@@ -1,14 +1,14 @@
 /** Prices from the network: DefiLlama, and the public tickers of exchanges (no API key). */
 
-import ccxt, { type Exchange, type Ticker } from 'ccxt';
-
 import { requestJson } from './http.ts';
 import { errorMessage, num, obj, path } from './json.ts';
 import type { Logger } from './log.ts';
 import type { CoinPrice, PriceSource } from './pricing.ts';
-import type { World } from './world.ts';
+import type { ExchangeClient, World } from './world.ts';
 
 const LLAMA = 'https://coins.llama.fi/prices/current';
+
+type Ticker = Awaited<ReturnType<ExchangeClient['fetchTickers']>>[string];
 
 /** Nothing is remembered between calls: the daemon keeps one instance, and its prices would freeze. */
 export class MarketPrices implements PriceSource {
@@ -22,10 +22,7 @@ export class MarketPrices implements PriceSource {
 		for (let i = 0; i < ids.length; i += 80) {
 			const chunk = ids.slice(i, i + 80);
 			try {
-				const res = await requestJson(
-					this.world,
-					`${process.env.WF_SYNC_LLAMA_URL ?? LLAMA}/${chunk.join(',')}?searchWidth=6h`,
-				);
+				const res = await requestJson(this.world, `${LLAMA}/${chunk.join(',')}?searchWidth=6h`);
 				const coins = obj(path(res, 'coins'));
 				for (const id of chunk) {
 					const c = coins[id] ?? coins[id.toLowerCase()];
@@ -41,12 +38,9 @@ export class MarketPrices implements PriceSource {
 
 	async tickers(exchange: string): Promise<Map<string, number>> {
 		const out = new Map<string, number>();
-		const exchangeClass = (
-			ccxt as unknown as Record<string, (new (c: object) => Exchange) | undefined>
-		)[exchange];
-		if (!exchangeClass) return out;
+		const ex = this.world.exchange(exchange);
+		if (!ex) return out;
 		try {
-			const ex = new exchangeClass({ enableRateLimit: true, timeout: 30_000 });
 			const all: Record<string, Ticker | null | undefined> = await ex.fetchTickers();
 			for (const [pair, t] of Object.entries(all)) {
 				if (!t) continue;

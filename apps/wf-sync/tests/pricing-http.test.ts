@@ -1,15 +1,13 @@
 /** What the price sources make of the answers that come over the network. */
 
-import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
-
-import ccxt, { type Exchange, type Tickers } from 'ccxt';
+import { afterEach, describe, expect, test } from 'bun:test';
 
 import type { Logger } from '../src/log.ts';
 import { HoldingsSnapshot, type Position } from '../src/models.ts';
 import { valueHoldings } from '../src/pricing.ts';
 import { MarketPrices } from '../src/pricing-http.ts';
-import { realWorld } from '../src/world-real.ts';
-import { json, mockServer } from './helpers.ts';
+import { FakeWorld, fakeServer } from './fake-world.ts';
+import { json } from './helpers.ts';
 
 /** A ticker as ccxt shapes it, the fields a price can come from. */
 interface Quote {
@@ -24,29 +22,33 @@ type Answer =
 	| { coins: Record<string, { price: number; confidence?: number }> }
 	| { status: number };
 
-interface World {
+interface Setup {
 	/** Left out → DefiLlama knows no coin. */
 	llama?: (ids: string[]) => Answer;
-	/** Exchange → pair → ticker, or the error it fails with. Every exchange a case can reach is listed. */
-	tickers?: Record<string, Record<string, Quote | null> | Error>;
+	/**
+	 * Exchange → pair → ticker, the error it fails with, or `undefined` for an exchange ccxt does
+	 * not have. Every exchange a case can reach is listed. Read at each call.
+	 */
+	tickers?: Record<string, Record<string, Quote | null> | Error | undefined>;
 }
 
-const llamaUrl = process.env.WF_SYNC_LLAMA_URL;
-let llama: ReturnType<typeof mockServer> | undefined;
+/** The warnings no case has taken: a failed lookup only warns, so one would pass unseen. */
+let warnings: string[] = [];
 
 afterEach(() => {
-	mock.restore();
-	llama?.stop();
-	llama = undefined;
-	if (llamaUrl === undefined) delete process.env.WF_SYNC_LLAMA_URL;
-	else process.env.WF_SYNC_LLAMA_URL = llamaUrl;
+	const left = warnings;
+	warnings = [];
+	expect(left).toEqual([]);
 });
 
-/** The network adapter over a faked network, its warnings, and every request DefiLlama and the exchanges got. */
-function market(world: World) {
+/** The warnings so far, for a case that expects them. */
+const takeWarnings = () => warnings.splice(0);
+
+/** The adapter over a fake world, and every request DefiLlama and the exchanges got. */
+function market(setup: Setup) {
 	const requests: { ids: string[]; query: string }[] = [];
+	const urls: string[] = [];
 	const asked: string[] = [];
-	const warnings: string[] = [];
 	const log: Logger = {
 		debug: () => {},
 		info: () => {},
@@ -54,33 +56,29 @@ function market(world: World) {
 		error: (m) => warnings.push(m),
 		child: () => log,
 	};
-	llama = mockServer((_req, url) => {
-		// A stray request for the root, from an unrelated client on the machine, is not a lookup.
-		if (url.pathname === '/') return json({}, 404);
-		const ids = url.pathname.slice(1).split(',');
+	const llama = fakeServer((_req, url) => {
+		const ids = url.pathname.slice('/prices/current/'.length).split(',');
 		requests.push({ ids, query: url.search });
-		const answer = world.llama?.(ids) ?? { coins: {} };
+		urls.push(url.href);
+		const answer = setup.llama?.(ids) ?? { coins: {} };
 		if ('status' in answer) return json({}, answer.status);
 		return json(answer);
 	});
-	process.env.WF_SYNC_LLAMA_URL = llama.url;
-	const classes = ccxt as unknown as Record<string, { prototype: Exchange }>;
-	for (const [id, answer] of Object.entries(world.tickers ?? {})) {
-		spyOn(classes[id]!.prototype, 'fetchTickers').mockImplementation(async () => {
-			asked.push(id);
-			if (answer instanceof Error) throw answer;
-			return answer as unknown as Tickers;
-		});
-	}
-	// An exchange ccxt knows and the case has not faked would be asked over the real network.
-	class Faked extends MarketPrices {
-		override tickers(exchange: string) {
-			if (exchange in ccxt && !world.tickers?.[exchange])
-				throw new Error(`${exchange} has no tickers in this world`);
-			return super.tickers(exchange);
-		}
-	}
-	return { prices: new Faked(realWorld, log), warnings, requests, asked };
+	const exchanges = Object.fromEntries(
+		Object.entries(setup.tickers ?? {}).map(([id, listed]) => [
+			id,
+			listed && {
+				fetchTickers: async () => {
+					asked.push(id);
+					const answer = setup.tickers![id]!;
+					if (answer instanceof Error) throw answer;
+					return answer;
+				},
+			},
+		]),
+	);
+	const world = new FakeWorld({ servers: { 'coins.llama.fi': llama }, exchanges });
+	return { prices: new MarketPrices(world, log), world, requests, urls, asked };
 }
 
 const held = (symbol: string): Position => ({ symbol, quantity: '1' });
@@ -113,36 +111,16 @@ describe('prices from the network', () => {
 		);
 	});
 
-	test("an exchange is asked under ccxt's rate limit, for half a minute at most", async () => {
-		const got = market({ tickers: { binance: {} } });
-		const settings: unknown[] = [];
-		spyOn(ccxt.binance.prototype, 'fetchTickers').mockImplementation(async function (
-			this: Exchange,
-		) {
-			settings.push([this.enableRateLimit, this.timeout]);
-			return {};
-		});
-		await got.prices.tickers('binance');
-		expect(settings).toEqual([[true, 30_000]]);
-	});
-
-	test('an exchange a case has not faked is refused, not asked', () => {
-		// Faked all the same: without the refusal the call must still stay off the network.
-		spyOn(ccxt.kraken.prototype, 'fetchTickers').mockResolvedValue({});
+	test('coins are asked of DefiLlama', async () => {
 		const got = market({});
-		expect(() => got.prices.tickers('kraken')).toThrow('kraken has no tickers in this world');
-	});
-
-	test('coins are asked of DefiLlama unless WF_SYNC_LLAMA_URL says otherwise', async () => {
-		const urls: string[] = [];
-		const got = market({});
-		delete process.env.WF_SYNC_LLAMA_URL;
-		spyOn(globalThis, 'fetch').mockImplementation((async (url: unknown) => {
-			urls.push(String(url));
-			return Response.json({ coins: {} });
-		}) as unknown as typeof fetch);
 		await got.prices.coins(['coingecko:a']);
-		expect(urls).toEqual(['https://coins.llama.fi/prices/current/coingecko:a?searchWidth=6h']);
+		expect(got.urls).toEqual(['https://coins.llama.fi/prices/current/coingecko:a?searchWidth=6h']);
+	});
+
+	test('public tickers need no keys', async () => {
+		const got = market({ tickers: { binance: {} } });
+		await got.prices.tickers('binance');
+		expect(got.world.opened).toEqual([{ id: 'binance', credentials: undefined }]);
 	});
 
 	// The second half is a rule of `valueHoldings`: the adapter remembers nothing.
@@ -166,26 +144,24 @@ describe('prices from the network', () => {
 			['BBB', 3],
 		]);
 		expect(got.asked).toEqual(['binance', 'okx']);
-		expect(got.warnings).toEqual(['Public tickers from binance unavailable: down']);
+		expect(takeWarnings()).toEqual(['Public tickers from binance unavailable: down']);
 	});
 
 	test('an exchange ccxt does not know has no prices', async () => {
-		const got = market({});
+		const got = market({ tickers: { nope: undefined } });
 		expect(await got.prices.tickers('nope')).toEqual(new Map());
-		expect(got.warnings).toEqual([]);
 	});
 
 	test('nothing is remembered between calls', async () => {
 		let answer = 1;
-		const got = market({
+		const setup: Setup = {
 			llama: () => ({ coins: { 'coingecko:a': { price: answer } } }),
-			tickers: { binance: {} },
-		});
-		spyOn(ccxt.binance.prototype, 'fetchTickers').mockImplementation(
-			async () => ({ 'AAA/USDT': { last: answer } }) as unknown as Tickers,
-		);
+			tickers: { binance: { 'AAA/USDT': { last: 1 } } },
+		};
+		const got = market(setup);
 		const first = [await got.prices.tickers('binance'), await got.prices.coins(['coingecko:a'])];
 		answer = 2;
+		setup.tickers!.binance = { 'AAA/USDT': { last: 2 } };
 		const second = [await got.prices.tickers('binance'), await got.prices.coins(['coingecko:a'])];
 		expect(first).toEqual([new Map([['AAA/USDT', 1]]), new Map([['coingecko:a', { usd: 1 }]])]);
 		expect(second).toEqual([new Map([['AAA/USDT', 2]]), new Map([['coingecko:a', { usd: 2 }]])]);
@@ -217,8 +193,6 @@ describe('prices from the network', () => {
 		const got = market({});
 		await got.prices.coins(Array.from({ length: 80 }, (_, i) => `coingecko:c${i}`));
 		expect(got.requests).toHaveLength(1);
-		// A request for an empty chunk goes to the root, which the server refuses without listing it.
-		expect(got.warnings).toEqual([]);
 	});
 
 	test('ids go 80 at a time, and a failed batch leaves the others', async () => {
@@ -235,7 +209,8 @@ describe('prices from the network', () => {
 			{ ids: ['coingecko:c80'], query: '?searchWidth=6h' },
 		]);
 		expect(coins).toEqual(new Map([['coingecko:c80', { usd: 9 }]]));
-		expect(got.warnings).toHaveLength(1);
-		expect(got.warnings[0]).toStartWith('DefiLlama price lookup failed: HTTP 404');
+		const warned = takeWarnings();
+		expect(warned).toHaveLength(1);
+		expect(warned[0]).toStartWith('DefiLlama price lookup failed: HTTP 404');
 	});
 });

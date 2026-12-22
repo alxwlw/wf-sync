@@ -18,30 +18,36 @@ import { ctx, json } from './helpers.ts';
 
 // ---------------------------------------------------------------- exchanges
 
-class FakeExchange extends ExchangeConnector {
-	params: object[] = [];
-	constructor(
-		type: string,
-		private balances: Record<string, Record<string, number>>,
-		private earnApi: Record<string, any> = {},
-		options: Record<string, unknown> = {},
-	) {
-		super(type, type, undefined, { api_key: 'k', secret: 's', ...options }, ctx());
-	}
-	protected override client(): any {
-		return {
-			fetchBalance: async (params: { type?: string; account?: string }) => {
-				this.params.push(params);
-				return { total: this.balances[params.type ?? params.account ?? 'default'] ?? {} };
-			},
-			...this.earnApi,
-		};
-	}
+/** An exchange connector over a world of its one exchange, and the params every `fetchBalance` got. */
+function exchange(
+	type: string,
+	balances: Record<string, Record<string, number>>,
+	earnApi: Record<string, any> = {},
+	options: Record<string, unknown> = {},
+) {
+	const params: object[] = [];
+	const client = {
+		fetchBalance: async (p: { type?: string; account?: string }) => {
+			params.push(p);
+			return { total: balances[p.type ?? p.account ?? 'default'] ?? {} };
+		},
+		...earnApi,
+	};
+	const ccxtId = type === 'ccxt' ? String(options.exchange) : type;
+	const world = new FakeWorld({ exchanges: { [ccxtId]: client } });
+	const ex = new ExchangeConnector(
+		type,
+		type,
+		undefined,
+		{ api_key: 'k', secret: 's', ...options },
+		ctx({}, world),
+	);
+	return { ex, params, world };
 }
 
 describe('exchanges', () => {
 	test('binance sums spot+funding, Simple Earn, drops LD shares, fiat to cash', async () => {
-		const ex = new FakeExchange(
+		const { ex } = exchange(
 			'binance',
 			{ spot: { BTC: 0.5, LDBTC: 0.1, EUR: 100, USDT: 10 }, funding: { USDT: 5, BTC: 0 } },
 			{
@@ -59,18 +65,13 @@ describe('exchanges', () => {
 	});
 
 	test('binance without earn maps LD prefix', async () => {
-		const ex = new FakeExchange(
-			'binance',
-			{ spot: { LDBTC: 0.1 }, funding: {} },
-			{},
-			{ earn: false },
-		);
+		const { ex } = exchange('binance', { spot: { LDBTC: 0.1 }, funding: {} }, {}, { earn: false });
 		const [acc] = await ex.fetch();
 		expect(acc!.holdings!.positions).toMatchObject([{ symbol: 'BTC', quantity: '0.1' }]);
 	});
 
 	test('kraken staking suffixes collapse', async () => {
-		const ex = new FakeExchange('kraken', {
+		const { ex } = exchange('kraken', {
 			default: { 'ETH2.S': 1, ETH: 0.5, 'DOT.S': 10, 'USD.HOLD': 20, XBT: 0.01 },
 		});
 		const [acc] = await ex.fetch();
@@ -80,14 +81,14 @@ describe('exchanges', () => {
 	});
 
 	test('whitebit selects wallets with `account` (ccxt strips `type`)', async () => {
-		const ex = new FakeExchange('whitebit', { spot: { BTC: 1 }, main: { BTC: 2, USDT: 5 } });
+		const { ex, params } = exchange('whitebit', { spot: { BTC: 1 }, main: { BTC: 2, USDT: 5 } });
 		const [acc] = await ex.fetch();
-		expect(ex.params).toEqual([{ account: 'spot' }, { account: 'main' }]);
+		expect(params).toEqual([{ account: 'spot' }, { account: 'main' }]);
 		expect(acc!.holdings!.positions.find((p) => p.symbol === 'BTC')!.quantity).toBe('3');
 	});
 
 	test('binance: unreadable Earn falls back to LD shares instead of dropping them', async () => {
-		const ex = new FakeExchange(
+		const { ex } = exchange(
 			'binance',
 			{ spot: { LDBTC: 0.1, ETH: 1 }, funding: {} },
 			{
@@ -102,7 +103,7 @@ describe('exchanges', () => {
 	});
 
 	test('earn failure only warns', async () => {
-		const ex = new FakeExchange(
+		const { ex } = exchange(
 			'okx',
 			{ trading: { SOL: 3 }, funding: {} },
 			{
@@ -113,6 +114,40 @@ describe('exchanges', () => {
 		);
 		const [acc] = await ex.fetch();
 		expect(acc!.holdings!.positions).toMatchObject([{ symbol: 'SOL', quantity: '3' }]);
+	});
+
+	test('an exchange is opened with the keys of the config', async () => {
+		const okx = exchange('okx', {}, {}, { password: 'p', earn: false });
+		await okx.ex.fetch();
+		expect(okx.world.opened).toEqual([
+			{ id: 'okx', credentials: { apiKey: 'k', secret: 's', password: 'p' } },
+		]);
+
+		const gate = exchange('ccxt', {}, {}, { exchange: 'gate' });
+		await gate.ex.fetch();
+		expect(gate.world.opened).toEqual([{ id: 'gate', credentials: { apiKey: 'k', secret: 's' } }]);
+	});
+
+	test('an exchange is opened once for a pass', async () => {
+		const { ex, params, world } = exchange(
+			'binance',
+			{},
+			{
+				sapiGetSimpleEarnFlexiblePosition: async () => ({ rows: [] }),
+				sapiGetSimpleEarnLockedPosition: async () => ({ rows: [] }),
+			},
+		);
+		await ex.fetch();
+		await ex.fetch();
+		expect(params).toHaveLength(4);
+		expect(world.opened.map((o) => o.id)).toEqual(['binance']);
+	});
+
+	test('an exchange ccxt does not have fails the connector', async () => {
+		const world = new FakeWorld({ exchanges: { nope: undefined } });
+		const options = { api_key: 'k', secret: 's', exchange: 'nope' };
+		const connector = new ExchangeConnector('other', 'ccxt', undefined, options, ctx({}, world));
+		await expect(connector.fetch()).rejects.toThrow("[other] ccxt has no exchange 'nope'");
 	});
 });
 
