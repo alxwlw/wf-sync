@@ -70,6 +70,13 @@ describe('the real world', () => {
 		});
 	});
 
+	test('an exchange opened without keys has the same rate limit and timeout', () => {
+		expect(realWorld.exchange('binance') as unknown).toMatchObject({
+			enableRateLimit: true,
+			timeout: 30_000,
+		});
+	});
+
 	test('only an exchange of ccxt is an exchange', () => {
 		for (const id of ['nope', 'version', 'Exchange']) {
 			expect(realWorld.exchange(id)).toBeUndefined();
