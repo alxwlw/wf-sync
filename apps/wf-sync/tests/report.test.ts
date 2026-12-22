@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { type ReportSource, spendingReport } from '../src/report.ts';
+import { tableCells } from './helpers.ts';
 
 const NOW = new Date('2026-03-15T12:00:00Z');
 const CATEGORIES = [
@@ -38,8 +39,6 @@ function source(items: unknown[]): ReportSource & { requests: any[] } {
 	};
 }
 
-const lines = (table: string) => table.split('\n').map((l) => l.trim().split(/\s{2,}/));
-
 describe('spending report', () => {
 	test('a row per vendor and currency, a column per month, totals per currency', async () => {
 		const table = await spendingReport(
@@ -52,7 +51,7 @@ describe('spending report', () => {
 			'Infra',
 			NOW,
 		);
-		expect(lines(table)).toEqual([
+		expect(tableCells(table)).toEqual([
 			['Infra, by the month charged, in the currency charged'],
 			['2026-01', '2026-02', '2026-03', 'Total'],
 			['Vercel', 'UAH', '-', '500.00', '-', '500.00'],
@@ -81,7 +80,7 @@ describe('spending report', () => {
 			'Infra',
 			NOW,
 		);
-		expect(lines(table)[2]).toEqual(['GitHub', 'UAH', '168.50', '168.50']);
+		expect(tableCells(table)[2]).toEqual(['GitHub', 'UAH', '168.50', '168.50']);
 	});
 
 	test("a charge in the card's own currency shows what left the card", async () => {
@@ -90,7 +89,7 @@ describe('spending report', () => {
 			'Infra',
 			NOW,
 		);
-		expect(lines(table)[2]).toEqual(['GitHub', 'UAH', '1010.00', '1010.00']);
+		expect(tableCells(table)[2]).toEqual(['GitHub', 'UAH', '1010.00', '1010.00']);
 	});
 
 	test('a charge filed on the parent itself gets a row under the parent name', async () => {
@@ -99,7 +98,7 @@ describe('spending report', () => {
 			'Infra',
 			NOW,
 		);
-		expect(lines(table)[2]).toEqual(['Infra', 'USD', '10.00', '10.00']);
+		expect(tableCells(table)[2]).toEqual(['Infra', 'USD', '10.00', '10.00']);
 	});
 
 	test('reads every page', async () => {
@@ -109,7 +108,7 @@ describe('spending report', () => {
 		const s = source(items);
 		const table = await spendingReport(s, 'Infra', NOW);
 		expect(s.requests.length).toBe(3);
-		expect(lines(table)[2]).toEqual(['GitHub', 'USD', '450.00', '450.00']);
+		expect(tableCells(table)[2]).toEqual(['GitHub', 'USD', '450.00', '450.00']);
 	});
 
 	test('months with no charges between two others stay in the table', async () => {
@@ -121,7 +120,7 @@ describe('spending report', () => {
 			'Infra',
 			NOW,
 		);
-		expect(lines(table)[1]).toEqual(['2026-01', '2026-02', '2026-03', 'Total']);
+		expect(tableCells(table)[1]).toEqual(['2026-01', '2026-02', '2026-03', 'Total']);
 	});
 
 	test('no charges says so', async () => {
