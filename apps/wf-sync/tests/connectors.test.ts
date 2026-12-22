@@ -10,6 +10,9 @@ import { MCC_RULES, mccTag } from '../src/connectors/mcc.ts';
 import { MonobankConnector } from '../src/connectors/monobank.ts';
 import { TronConnector } from '../src/connectors/tron.ts';
 import { ZerionConnector } from '../src/connectors/zerion.ts';
+import { buildConnectors } from '../src/engine.ts';
+import { State } from '../src/state.ts';
+import { makeConfig } from './engine-fakes.ts';
 import { FakeWorld, fakeServer, NOW } from './fake-world.ts';
 import { ctx, json, mockServer } from './helpers.ts';
 
@@ -849,6 +852,46 @@ describe('mcc rules', () => {
 		);
 		for (const r of MCC_RULES) expect(seeded.has(r.categoryId)).toBe(true);
 	});
+});
+
+// ---------------------------------------------------------------- the world
+
+test("monobank's pauses are pauses of the world", async () => {
+	let asked = 0;
+	const bank = fakeServer(() => (asked++ === 0 ? json({}, 429) : json({ accounts: [], jars: [] })));
+	const world = new FakeWorld({ servers: { 'api.monobank.ua': bank } });
+	// Asked a moment ago by the clock the connector reads, so the first request waits too.
+	const state = { lastCallAt: Date.now() };
+	const c = new MonobankConnector('m', 'monobank', undefined, { token: 't' }, ctx(state, world));
+
+	await c.fetch();
+
+	expect(bank.calls).toHaveLength(2);
+	expect(world.waits).toHaveLength(2);
+	expect(world.waits[0]).toBeGreaterThan(55_000);
+	expect(world.waits[1]).toBe(61_000);
+});
+
+test('a connector is built with the world it was given', async () => {
+	const world = new FakeWorld({ time: new Date('2029-03-04T05:06:07Z') });
+	const dir = mkdtempSync(join(tmpdir(), 'wf-sync-build-'));
+	try {
+		const config = {
+			...makeConfig(dir),
+			connectors: [{ id: 'cash', type: 'manual', enabled: true, options: {} }],
+		};
+
+		const { connectors } = await buildConnectors(
+			config,
+			new State(config.stateFile),
+			world,
+			ctx().log,
+		);
+
+		expect(connectors.map((c) => c.now().toISOString())).toEqual(['2029-03-04T05:06:07.000Z']);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 // ---------------------------------------------------------------- plugins
