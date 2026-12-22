@@ -110,13 +110,13 @@ export function fakeWealthfolio() {
 		if (p === '/taxonomies/spending_categories') return json({ categories: db.categories });
 		if (p === '/spending/cash-activities/search') {
 			const { categoryIds, activityTypes, startDate, offset, limit } = body as any;
+			// The real server upserts a rule by its id: the latest put wins, in the place of the first.
+			const rules = [...new Map(db.rules.map((r) => [r.id, r])).values()];
 			const items = db.activities.flatMap((a) => {
 				if (!db.spending.accountIds.includes(a.accountId)) return [];
 				if (!activityTypes.includes(a.activityType) || a.activityDate < startDate) return [];
 				// The real server applies its rules when a record arrives; this fake does it here.
-				const categoryId = db.rules.find((r) =>
-					new RegExp(r.pattern).test(a.notes ?? ''),
-				)?.categoryId;
+				const categoryId = rules.find((r) => new RegExp(r.pattern).test(a.notes ?? ''))?.categoryId;
 				if (!categoryIds.includes(categoryId)) return [];
 				const assignments = [{ taxonomyId: 'spending_categories', categoryId }];
 				return [{ ...storedActivity(a), assignments }];

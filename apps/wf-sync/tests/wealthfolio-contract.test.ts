@@ -193,6 +193,8 @@ describe.each([
 			// No currency of its own: the one of the account.
 			operation('first', '-20', { description: 'Market two', time: since, currency: '' }),
 			operation('fun', '-30', { description: 'Cinema' }),
+			// The currency of the operation goes before the one of the account.
+			operation('abroad', '-11', { description: 'Market abroad', currency: 'EUR' }),
 			operation('old', '-40', {
 				description: 'Market old',
 				time: new Date(since.getTime() - 1),
@@ -213,10 +215,43 @@ describe.each([
 				date: '2026-10-01',
 				charged: { amount: '20', currency: 'UAH' },
 			},
+			{
+				categoryId: 'cat_groceries',
+				date: '2026-10-02',
+				charged: { amount: '11', currency: 'EUR' },
+			},
 		]);
 		expect(
 			(await wf.charges(['cat_groceries', 'cat_fun'], since)).map((c) => c.charged.amount),
-		).toEqual(['168', '20', '30']);
+		).toEqual(['168', '20', '30', '11']);
+	});
+
+	test('a rule put again under its id replaces it, in its old place', async () => {
+		const { id } = await newAccount(card.key);
+		await wf.joinSpendingReports(id);
+		await wf.putSpendingRule(rule('r1', 'Market', 'cat_groceries'));
+		await wf.putSpendingRule(rule('r2', 'Market', 'cat_rent'));
+		await wf.putSpendingRule(rule('r1', 'Market', 'cat_fun'));
+		await wf.addEntries(id, card, [operation('a', '-7', { description: 'Market' })]);
+
+		expect(await wf.charges(['cat_groceries', 'cat_rent'], since)).toEqual([]);
+		expect((await wf.charges(['cat_fun'], since)).map((c) => c.charged.amount)).toEqual(['7']);
+	});
+
+	test('a parent category does not include its children', async () => {
+		opened.seed({
+			categories: [
+				{ id: 'cat_food', name: 'Food' },
+				{ id: 'cat_groceries', name: 'Groceries', parentId: 'cat_food' },
+			],
+		});
+		const id = await reported();
+		await wf.addEntries(id, card, [operation('a', '-7', { description: 'Market' })]);
+
+		expect(await wf.charges(['cat_food'], since)).toEqual([]);
+		expect((await wf.charges(['cat_groceries'], since)).map((c) => c.charged.amount)).toEqual([
+			'7',
+		]);
 	});
 
 	test('an own transfer is not a charge', async () => {
@@ -377,21 +412,78 @@ describe('MemoryWealthfolio alone', () => {
 		]);
 	});
 
+	test('every method is recorded by its name', async () => {
+		const wf = new MemoryWealthfolio();
+		await wf.login();
+		await wf.ensureBaseCurrency('EUR');
+		await wf.accounts();
+		await wf.createAccount({
+			key: card.key,
+			name: 'Card',
+			currency: 'UAH',
+			accountType: 'CASH',
+			transactions: [],
+		});
+		await wf.saveSnapshot('acc1', [], {});
+		await wf.addEntries('acc1', card, entries);
+		await wf.heldEntries('acc1', card.key);
+		await wf.assets();
+		await wf.createAsset('jto', undefined, 'MARKET');
+		await wf.setQuoteMode('asset2', 'MANUAL');
+		await wf.lastQuotes(['asset2']);
+		await wf.putQuote('asset2', 2, later);
+		await wf.refreshQuotes(['asset2']);
+		await wf.joinSpendingReports('acc1');
+		await wf.putSpendingRule(rule('r1', 'Market', 'cat_fun'));
+		await wf.categories();
+		await wf.charges(['cat_fun'], since);
+
+		expect(wf.calls).toEqual([
+			'login',
+			'ensureBaseCurrency',
+			'accounts',
+			'createAccount',
+			'saveSnapshot',
+			'addEntries',
+			'heldEntries',
+			'assets',
+			'createAsset',
+			'setQuoteMode',
+			'lastQuotes',
+			'putQuote',
+			'refreshQuotes',
+			'joinSpendingReports',
+			'putSpendingRule',
+			'categories',
+			'charges',
+		]);
+	});
+
 	test('what is stored does not change with the objects passed in or out', async () => {
 		const wf = new MemoryWealthfolio();
-		const passed = operation('a', '-168', { original: { amount: '-4', currency: 'USD' } });
+		const passed = operation('a', '-168', {
+			description: 'Market',
+			original: { amount: '-4', currency: 'USD' },
+		});
+		const cash = { EUR: '50' };
+		const asked = ['asset1'];
 		const position = { assetId: 'asset1', symbol: 'JTO', quantity: '10' };
 		const put = rule('r1', 'Market', 'cat_fun');
 		const at = new Date(later);
 		wf.categoryList.push({ id: 'cat_fun', name: 'Fun' });
 		wf.quotes.set('asset1', new Date(later));
 		await wf.addEntries('acc1', card, [passed]);
-		await wf.saveSnapshot('acc1', [position], {});
+		await wf.saveSnapshot('acc1', [position], cash);
+		await wf.refreshQuotes(asked);
+		await wf.joinSpendingReports('acc1');
 		await wf.putSpendingRule(put);
 		await wf.putQuote('asset1', 2, at);
 
 		if (passed.kind === 'operation') passed.operation.original!.amount = '-9';
 		position.quantity = '99';
+		cash.EUR = '99';
+		asked.push('asset2');
+		(await wf.charges(['cat_fun'], since))[0]!.original!.amount = '-9';
 		put.pattern = 'other';
 		at.setTime(0);
 		(await wf.categories())[0]!.name = 'Changed';
@@ -399,6 +491,8 @@ describe('MemoryWealthfolio alone', () => {
 
 		expect(wf.entries[0]!.entry).toMatchObject({ operation: { original: { amount: '-4' } } });
 		expect(wf.snapshots[0]!.positions[0]!.quantity).toBe('10');
+		expect(wf.snapshots[0]!.cash).toEqual({ EUR: '50' });
+		expect(wf.refreshed).toEqual([['asset1']]);
 		expect(wf.rules[0]!.pattern).toBe('Market');
 		expect(wf.prices[0]!.at).toEqual(later);
 		expect(wf.categoryList[0]!.name).toBe('Fun');

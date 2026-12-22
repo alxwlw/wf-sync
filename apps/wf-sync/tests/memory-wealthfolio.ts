@@ -201,15 +201,19 @@ export class MemoryWealthfolio implements Wealthfolio {
 		return structuredClone(this.categoryList);
 	}
 
-	/** Rules are applied here, on reading; the first one that matches gives the category. */
+	/**
+	 * Rules are applied here, on reading; the first one that matches gives the category. A rule put
+	 * again under its id replaces the earlier one and keeps its place.
+	 */
 	async charges(categoryIds: string[], since: Date): Promise<Charge[]> {
 		this.calls.push('charges');
+		const rules = [...new Map(this.rules.map((r) => [r.id, r])).values()];
 		return this.entries.flatMap(({ accountId, accountKey, entry }) => {
 			if (entry.kind !== 'operation' || !this.joined.has(accountId)) return [];
 			const t = entry.operation;
 			if (sign(t.amount) >= 0 || t.transfer || t.time < since) return [];
 			const note = t.description ?? '';
-			const categoryId = this.rules.find((r) => new RegExp(r.pattern).test(note))?.categoryId;
+			const categoryId = rules.find((r) => new RegExp(r.pattern).test(note))?.categoryId;
 			if (categoryId === undefined || !categoryIds.includes(categoryId)) return [];
 			const currency = t.currency || (this.currencies.get(accountKey) ?? '?');
 			return [
