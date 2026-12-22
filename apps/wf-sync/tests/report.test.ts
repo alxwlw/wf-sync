@@ -119,6 +119,12 @@ describe('spending report', () => {
 		expect(tableCells(table)[2]).toEqual(['GitHub', 'USD', '0.00', '0.00']);
 	});
 
+	test('a record without an amount counts as zero', async () => {
+		const item = { ...charge('cat_infra_github', '2026-03-01', '1', 'USD'), amount: null };
+		const table = await spendingReport(source([item]), 'Infra', NOW);
+		expect(tableCells(table)[2]).toEqual(['GitHub', 'USD', '0.00', '0.00']);
+	});
+
 	test('a charge filed on the parent itself gets a row under the parent name', async () => {
 		const table = await spendingReport(
 			source([charge('cat_infra', '2026-03-01', '10', 'USD')]),

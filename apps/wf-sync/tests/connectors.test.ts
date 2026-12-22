@@ -543,8 +543,9 @@ describe('monobank', () => {
 			['tx1', '-100', '800'],
 			['tx2', '500', '1300'],
 		]);
+		// The minute of the operation and its amount: records already written carry this text.
 		expect(card.transactions![1]!.transfer).toEqual({
-			group: expect.stringMatching(/^monobank:\d+:10000$/),
+			group: `monobank:${Math.floor(items[1]!.time / 60)}:10000`,
 		});
 		expect(card.transactions![0]!.transfer).toBeUndefined();
 		expect(card.transactions![0]!.original).toEqual({ amount: '-100', currency: 'UAH' });
