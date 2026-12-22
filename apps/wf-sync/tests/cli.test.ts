@@ -243,6 +243,18 @@ describe('run', () => {
 		expect(wf.db.snapshots).toHaveLength(1);
 	});
 
+	test('a warning is written where errors are', async () => {
+		const wf = wealthfolio();
+		wf.db.settings = {};
+		expect(await cli(['run'], { config: config(), wf })).toEqual({
+			code: 0,
+			out: WRITTEN,
+			err: [
+				'WARN  [wf-sync] Wealthfolio had no base currency; set it to USD (base_currency in config)',
+			],
+		});
+	});
+
 	test('a pass that could not log in fails', async () => {
 		expect(await cli(['run'], { config: config({ password: 'wrong' }) })).toEqual({
 			code: 1,
