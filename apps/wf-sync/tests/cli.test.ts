@@ -170,6 +170,15 @@ describe('config', () => {
 			err: ['Environment variable WF_PASSWORD is not set'],
 		});
 	});
+
+	test('a variable the config needs comes from the environment of the host', async () => {
+		const res = await cli(['check'], {
+			config: config({ password: "'${WF_PASSWORD}'" }),
+			env: { WF_PASSWORD: 'pw' },
+		});
+		expect(res.code).toBe(0);
+		expect(res.err).toEqual([]);
+	});
 });
 
 describe('check', () => {
@@ -344,6 +353,13 @@ describe('log level', () => {
 			expect(res.out.filter((line) => line.startsWith('DEBUG'))).toEqual([]);
 			expect(res.out).toContain(WRITTEN.at(-1)!);
 		}
+	});
+
+	test('a part of the program logs at the level of the command', async () => {
+		const res = await cli(['check', '--verbose'], { config: config({ password: "''" }) });
+		expect(res.out).toContain(
+			'DEBUG [wf-sync:wealthfolio] No password configured; auth status: {"requiresPassword":true}',
+		);
 	});
 
 	test('LOG_LEVEL hides what is below it', async () => {
