@@ -1,0 +1,185 @@
+import { describe, expect, test } from 'bun:test';
+
+import { type Book, type Entry, type Source, settle } from '../src/book.ts';
+import type { CashTransaction } from '../src/models.ts';
+
+const NOW = new Date('2026-10-10T12:00:00Z');
+const SEC = NOW.getTime() / 1000;
+const DAY = 86_400;
+
+const at = (time: string) => new Date(`2026-10-01T${time}Z`);
+const op = (id: string, time: string, amount: string, balanceAfter?: string): CashTransaction => ({
+	id,
+	time: at(time),
+	amount,
+	currency: 'UAH',
+	...(balanceAfter === undefined ? {} : { balanceAfter }),
+});
+const booked = (balance: string, ids: Record<string, number> = {}): Book => ({
+	balance,
+	ids,
+	nextAdjustment: 1,
+});
+/** An operation reads as its id, a record wf-sync made up as itself. */
+const read = (entries: Entry[]) =>
+	entries.map((e) => (e.kind === 'operation' ? e.operation.id : e));
+const pass = (book: Book | undefined, source: Source) => {
+	const result = settle(book, source, NOW);
+	return { ...result, records: read(result.entries) };
+};
+
+describe('settle', () => {
+	test('opening balance from the earliest operation', () => {
+		const { book, records } = pass(undefined, {
+			transactions: [op('b', '11:00:00', '-100', '800'), op('a', '10:00:00', '-100', '900')],
+		});
+		expect(records).toEqual([
+			{ kind: 'opening', id: 'opening', time: at('09:59:59'), amount: '1000' },
+			'a',
+			'b',
+		]);
+		expect(book.balance).toBe('800');
+	});
+
+	test('opening balance from the current balance', () => {
+		const { book, records } = pass(undefined, {
+			transactions: [op('a', '10:00:00', '-100'), op('b', '11:00:00', '30')],
+			currentBalance: '500',
+		});
+		expect(records).toEqual([
+			{ kind: 'opening', id: 'opening', time: at('09:59:59'), amount: '570' },
+			'a',
+			'b',
+		]);
+		expect(book.balance).toBe('500');
+	});
+
+	test('a negative opening balance', () => {
+		const { book, records } = pass(undefined, {
+			transactions: [op('a', '10:00:00', '100', '-400')],
+		});
+		expect(records).toEqual([
+			{ kind: 'opening', id: 'opening', time: at('09:59:59'), amount: '-500' },
+			'a',
+		]);
+		expect(book.balance).toBe('-400');
+	});
+
+	test('a zero opening balance leaves no record', () => {
+		const { book, records } = pass(undefined, {
+			transactions: [op('a', '10:00:00', '100', '100')],
+		});
+		expect(records).toEqual(['a']);
+		expect(book.balance).toBe('100');
+	});
+
+	test('no operations: the opening balance is dated now', () => {
+		const { book, records } = pass(undefined, { transactions: [], currentBalance: '70' });
+		expect(records).toEqual([{ kind: 'opening', id: 'opening', time: NOW, amount: '70' }]);
+		expect(book.balance).toBe('70');
+	});
+
+	test('nothing known about the balance', () => {
+		const { book, records } = pass(undefined, { transactions: [] });
+		expect(records).toEqual([]);
+		expect(book.balance).toBe('0');
+	});
+
+	test('a known operation is not booked again', () => {
+		const { book, records } = pass(booked('900', { a: SEC }), {
+			transactions: [op('a', '10:00:00', '-100', '900'), op('b', '11:00:00', '-300', '600')],
+		});
+		expect(records).toEqual(['b']);
+		expect(book.balance).toBe('600');
+	});
+
+	test('less money than booked', () => {
+		const { book, records } = pass(booked('1000', { a: SEC }), {
+			transactions: [op('e', '14:00:00', '0.00', '950')],
+		});
+		expect(records).toEqual([
+			'e',
+			{ kind: 'adjustment', id: 'adj-e-950', time: NOW, amount: '-50' },
+		]);
+		expect(book.balance).toBe('950');
+	});
+
+	test('more money than booked', () => {
+		const { book, records } = pass(booked('1000', { a: SEC }), {
+			transactions: [op('e', '14:00:00', '0.00', '1050')],
+		});
+		expect(records).toEqual([
+			'e',
+			{ kind: 'adjustment', id: 'adj-e-1050', time: NOW, amount: '50' },
+		]);
+		expect(book.balance).toBe('1050');
+	});
+
+	test('an empty window is checked against the current balance', () => {
+		const { book, records } = pass(booked('100'), { transactions: [], currentBalance: '50' });
+		expect(records).toEqual([
+			{ kind: 'adjustment', id: 'adj-balance-50', time: NOW, amount: '-50' },
+		]);
+		expect(book.balance).toBe('50');
+	});
+
+	test('half a cent is not a difference', () => {
+		const under = pass(booked('100'), {
+			transactions: [op('e', '14:00:00', '0', '100.005')],
+		});
+		expect(under.records).toEqual(['e']);
+		expect(under.book.balance).toBe('100');
+
+		const over = pass(booked('100'), {
+			transactions: [op('e', '14:00:00', '0', '100.006')],
+		});
+		expect(over.records).toEqual([
+			'e',
+			{ kind: 'adjustment', id: 'adj-e-100.006', time: NOW, amount: '0.006' },
+		]);
+		expect(over.book.balance).toBe('100.006');
+	});
+
+	test('operations of one second keep the order of the source', () => {
+		const { book, records } = pass(booked('1000'), {
+			transactions: [
+				op('c', '12:00:00', '-10', '940'),
+				op('a', '11:00:00', '-20', '980'),
+				op('b', '11:00:00', '-30', '950'),
+			],
+		});
+		expect(records).toEqual(['a', 'b', 'c']);
+		expect(book.balance).toBe('940');
+	});
+
+	test('an id is stamped every time the source returns the operation', () => {
+		const { book, records } = pass(booked('900', { a: SEC - 100 * DAY }), {
+			transactions: [op('a', '10:00:00', '-100', '900')],
+		});
+		expect(book.ids).toEqual({ a: SEC });
+		expect(records).toEqual([]);
+		expect(book.balance).toBe('900');
+	});
+
+	test('an id is kept for 120 days after the last return', () => {
+		const empty = { transactions: [] };
+		const kept = pass(booked('10', { gone: SEC - 120 * DAY }), empty);
+		expect(kept.book.ids).toEqual({ gone: SEC - 120 * DAY });
+		expect(kept.records).toEqual([]);
+		expect(kept.book.balance).toBe('10');
+
+		const dropped = pass(booked('10', { gone: SEC - 120 * DAY - 1 }), empty);
+		expect(dropped.book.ids).toEqual({});
+		expect(dropped.records).toEqual([]);
+		expect(dropped.book.balance).toBe('10');
+	});
+
+	test('the book passed in is not changed', () => {
+		const book = booked('1000', { gone: SEC - 200 * DAY, a: SEC - DAY });
+		const transactions = [op('b', '11:00:00', '-30', '950'), op('a', '10:00:00', '-20', '980')];
+		const before = structuredClone({ book, transactions });
+		const result = settle(book, { transactions }, NOW);
+		expect(result.book.balance).toBe('950');
+		expect({ book, transactions }).toEqual(before);
+	});
+});

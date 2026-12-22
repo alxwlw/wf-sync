@@ -1,9 +1,11 @@
 /** Thin client for the Wealthfolio self-hosted REST API (/api/v1). */
 
+import type { Entry } from './book.ts';
+import { abs, sign } from './decimal.ts';
 import { HttpError, request } from './http.ts';
 import { arr, path, str } from './json.ts';
 import type { Logger } from './log.ts';
-import type { SpendingRule } from './models.ts';
+import type { AccountData, SpendingRule } from './models.ts';
 
 export interface WfAccount {
 	id: string;
@@ -53,6 +55,64 @@ export interface SnapshotHolding {
 }
 
 export const PROVIDER = 'WF_SYNC';
+
+/**
+ * A book entry as a Wealthfolio activity. Only some Wealthfolio types move cash (ADJUSTMENT does
+ * not), so an opening balance or an adjustment is:
+ *  - positive → CREDIT (no subtype): ignored by spending analytics;
+ *  - negative opening balance → TRANSFER_OUT: money that left before the history window;
+ *  - negative adjustment → WITHDRAWAL flagged for review: most likely a real expense the
+ *    statement didn't show (e.g. a hold settled for a different amount).
+ */
+export function toActivity(
+	accountId: string,
+	account: Pick<AccountData, 'key' | 'currency'>,
+	entry: Entry,
+): NewWfActivity {
+	const record = (id: string) => ({
+		accountId,
+		sourceSystem: PROVIDER,
+		sourceRecordId: id,
+		idempotencyKey: `wfsync:${account.key}:${id}`,
+		status: 'POSTED',
+	});
+
+	if (entry.kind === 'operation') {
+		const t = entry.operation;
+		const transfer = Boolean(t.metadata?.transfer);
+		const inflow = sign(t.amount) > 0;
+		return {
+			...record(t.id),
+			activityType: transfer
+				? inflow
+					? 'TRANSFER_IN'
+					: 'TRANSFER_OUT'
+				: inflow
+					? 'DEPOSIT'
+					: 'WITHDRAWAL',
+			activityDate: t.time.toISOString(),
+			amount: abs(t.amount),
+			currency: t.currency || account.currency,
+			notes: t.description || undefined,
+			metadata: t.metadata ? JSON.stringify(t.metadata) : undefined,
+			sourceGroupId:
+				typeof t.metadata?.transferGroup === 'string' ? t.metadata.transferGroup : undefined,
+		};
+	}
+
+	const positive = sign(entry.amount) > 0;
+	const opening = entry.kind === 'opening';
+	return {
+		...record(entry.id),
+		activityType: positive ? 'CREDIT' : opening ? 'TRANSFER_OUT' : 'WITHDRAWAL',
+		activityDate: entry.time.toISOString(),
+		amount: abs(entry.amount),
+		currency: account.currency,
+		notes: opening ? 'Opening balance (wf-sync)' : 'Balance adjustment (wf-sync)',
+		needsReview: !opening,
+		sourceGroupId: !positive && opening ? `wfsync:opening:${account.key}` : undefined,
+	};
+}
 
 export class WealthfolioClient {
 	private token?: string;

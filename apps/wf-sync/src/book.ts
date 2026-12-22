@@ -1,6 +1,14 @@
-/** The book of operations: what wf-sync keeps about the money it has written. */
+/**
+ * The book of operations: what wf-sync keeps about the money it has written, and the rules that
+ * decide what to write next. Amounts are signed and in the account currency.
+ */
 
-import type { Dec } from './decimal.ts';
+import { abs, add, cmp, type Dec, isZero, sub } from './decimal.ts';
+import type { AccountData, CashTransaction } from './models.ts';
+
+const DAY_MS = 86_400_000;
+/** An operation id is kept this long after the last pass in which the source returned it. */
+const KEEP_IDS_DAYS = 120;
 
 /** What wf-sync has written to one Wealthfolio account. */
 export interface Book {
@@ -9,4 +17,73 @@ export interface Book {
 	ids: Record<string, number>;
 	/** Number of the next adjustment. A retry after a failed pass gets the same one. */
 	nextAdjustment: number;
+}
+
+export type Entry =
+	| { kind: 'opening' | 'adjustment'; id: string; time: Date; amount: Dec }
+	| { kind: 'operation'; operation: CashTransaction };
+
+export type Source = Pick<AccountData, 'transactions' | 'currentBalance'>;
+
+/** What to write, and the book once it is written. The book passed in is not changed. */
+export function settle(
+	book: Book | undefined,
+	source: Source,
+	now: Date,
+): { book: Book; entries: Entry[] } {
+	// A stable sort: within one second the order of the source stays.
+	const txns = [...(source.transactions ?? [])].sort((x, y) => x.time.getTime() - y.time.getTime());
+	const entries: Entry[] = [];
+
+	// No book means "never imported": back out the balance before the earliest operation.
+	let balance: Dec;
+	if (book === undefined) {
+		const first = txns[0];
+		let opening: Dec = '0';
+		let time = now;
+		if (first?.balanceAfter !== undefined) {
+			opening = sub(first.balanceAfter, first.amount);
+			time = new Date(first.time.getTime() - 1000);
+		} else if (source.currentBalance !== undefined) {
+			opening = txns.reduce((s, t) => sub(s, t.amount), source.currentBalance);
+			if (first) time = new Date(first.time.getTime() - 1000);
+		}
+		if (!isZero(opening)) entries.push({ kind: 'opening', id: 'opening', time, amount: opening });
+		balance = opening;
+	} else {
+		balance = book.balance;
+	}
+
+	for (const t of txns) {
+		if (t.id in (book?.ids ?? {})) continue;
+		entries.push({ kind: 'operation', operation: t });
+		balance = add(balance, t.amount);
+	}
+
+	// Reconcile against the source's own balance figure.
+	const last = txns.at(-1);
+	const target = last?.balanceAfter ?? (txns.length === 0 ? source.currentBalance : undefined);
+	if (target !== undefined) {
+		const drift = sub(target, balance);
+		if (cmp(abs(drift), '0.005') > 0) {
+			// Deterministic id: recomputing the same drift after a crash dedupes instead of doubling.
+			const id = `adj-${last?.id ?? 'balance'}-${target}`;
+			entries.push({ kind: 'adjustment', id, time: now, amount: drift });
+			balance = target;
+		}
+	}
+
+	// Every returned operation is stamped, not only the new ones: the term runs from the last return.
+	const ids = { ...book?.ids };
+	for (const t of txns) ids[t.id] = Math.floor(now.getTime() / 1000);
+	return {
+		book: {
+			balance,
+			ids: Object.fromEntries(
+				Object.entries(ids).filter(([, ts]) => now.getTime() - ts * 1000 <= KEEP_IDS_DAYS * DAY_MS),
+			),
+			nextAdjustment: book?.nextAdjustment ?? 1,
+		},
+		entries,
+	};
 }

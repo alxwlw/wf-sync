@@ -94,70 +94,6 @@ describe('engine', () => {
 		expect(wf.db.snapshots).toHaveLength(4);
 	});
 
-	test('transactions: opening balance, dedupe, drift adjustment', async () => {
-		const st = new State(config.stateFile);
-		const bank = new StaticConnector('bank', 'x', undefined, {}, ctx(st.connector('bank')));
-		const t = (
-			id: string,
-			h: number,
-			amount: string,
-			balanceAfter: string,
-			extra: Partial<CashTransaction> = {},
-		): CashTransaction => ({
-			id,
-			time: new Date(Date.UTC(2026, 9, 1, h)),
-			amount,
-			currency: 'UAH',
-			balanceAfter,
-			description: id,
-			...extra,
-		});
-		const card: AccountData = {
-			key: 'bank:card',
-			name: 'Card',
-			currency: 'UAH',
-			accountType: 'CASH',
-			currentBalance: '1300',
-			transactions: [
-				t('b', 11, '-100', '800', { metadata: { transfer: true, transferGroup: 'g1' } }),
-				t('a', 10, '-100', '900'),
-				t('c', 12, '500', '1300'),
-			],
-		};
-		bank.accounts = [card];
-
-		await new SyncEngine(config, st, client, log).run([bank]);
-		const acts = wf.db.activities.filter((x) => x.idempotencyKey.startsWith('wfsync:bank:card'));
-		expect(acts.map((x) => [x.activityType, x.amount, x.sourceRecordId])).toEqual([
-			['CREDIT', '1000', 'opening'],
-			['WITHDRAWAL', '100', 'a'],
-			['TRANSFER_OUT', '100', 'b'],
-			['DEPOSIT', '500', 'c'],
-		]);
-		expect(acts[2].sourceGroupId).toBe('g1');
-		expect(acts[0].activityDate).toBe('2026-10-01T09:59:59.000Z');
-		expect(wf.db.accounts.find((x) => x.providerAccountId === 'bank:card')).toMatchObject({
-			trackingMode: 'TRANSACTIONS',
-			accountType: 'CASH',
-		});
-
-		// Same window again + one new op: only the new one is imported.
-		bank.accounts = [
-			{ ...card, transactions: [...card.transactions!, t('d', 13, '-300', '1000')] },
-		];
-		await new SyncEngine(config, new State(config.stateFile), client, log).run([bank]);
-		const after = wf.db.activities.filter((x) => x.idempotencyKey.startsWith('wfsync:bank:card'));
-		expect(after.map((x) => x.sourceRecordId)).toEqual(['opening', 'a', 'b', 'c', 'd']);
-
-		// Source says balance is 950 but our books say 1000 → adjustment flagged for review.
-		bank.accounts = [{ ...card, currentBalance: '950', transactions: [t('e', 14, '0.00', '950')] }];
-		await new SyncEngine(config, new State(config.stateFile), client, log).run([bank]);
-		const adj = wf.db.activities
-			.filter((x) => x.idempotencyKey.startsWith('wfsync:bank:card'))
-			.at(-1);
-		expect(adj).toMatchObject({ activityType: 'WITHDRAWAL', amount: '50', needsReview: true });
-	});
-
 	test('failed write: opening balance is retried, not lost', async () => {
 		const st = new State(join(dir, 's2.json'));
 		const bank = new StaticConnector('bank2', 'x', undefined, {}, ctx(st.connector('bank2')));
@@ -191,6 +127,10 @@ describe('engine', () => {
 			['CREDIT', '100'],
 			['DEPOSIT', '50'],
 		]);
+		expect(wf.db.accounts.find((x) => x.providerAccountId === 'bank2:card')).toMatchObject({
+			trackingMode: 'TRANSACTIONS',
+			accountType: 'CASH',
+		});
 	});
 
 	test('activities already in Wealthfolio but missing from state are skipped, not a permanent error', async () => {
@@ -430,9 +370,6 @@ describe('engine', () => {
 			currency: 'UAH',
 			balanceAfter,
 		});
-		const old = op('old', 200, '-100', '900');
-		const recent = op('recent', 1, '-50', '850');
-
 		/** One account with its own state file; each pass reads it anew, as after a restart. */
 		const account = (key: string) => {
 			const stateFile = join(dir, `${key}.json`);
@@ -457,33 +394,6 @@ describe('engine', () => {
 				book: () => new State(stateFile).books[key]!,
 			};
 		};
-
-		test('an operation past the term is booked once, however often the source returns it', async () => {
-			const card = account('ids-repeat');
-			for (const day of [0, 1, 2]) await card.pass(day, [old, recent]);
-
-			expect(card.records()).toEqual(['opening', 'old', 'recent']);
-			expect(card.book().balance).toBe('850');
-		});
-
-		test('an id lives while the source returns the operation, whatever the gap between runs', async () => {
-			const card = account('ids-gap');
-			// Days 100 → 250: the daemon was off for longer than the term.
-			for (const day of [0, 100, 250, 251]) await card.pass(day, [old, recent]);
-
-			expect(card.records()).toEqual(['opening', 'old', 'recent']);
-		});
-
-		test('an id the source stopped returning is dropped 120 days later', async () => {
-			const card = account('ids-drop');
-			await card.pass(0, [op('gone', 119, '-100', '900'), recent]);
-			await card.pass(120, [recent]);
-			expect(Object.keys(card.book().ids).sort()).toEqual(['gone', 'recent']);
-
-			await card.pass(121, [recent]);
-			expect(Object.keys(card.book().ids)).toEqual(['recent']);
-			expect(card.records()).toEqual(['opening', 'gone', 'recent']);
-		});
 
 		test('ids from a state file of the previous version still dedupe', async () => {
 			const card = account('ids-upgrade');
