@@ -103,6 +103,13 @@ bun src/cli.ts report Infra       # a top-level category per subcategory and mon
 
 Restrict keys to the server's IP wherever the exchange allows it.
 
+## The state file
+
+`state_file` holds what wf-sync remembers between runs. A version that changes its layout converts the file
+on its first save and keeps the old one beside it under the same name plus `.v1` (`state.json.v1`). To go back
+to an older image, stop the container and copy `state.json.v1` over `state.json`. A file written by a newer
+version is refused: wf-sync does not start.
+
 ## How a run works
 
 1. Every connector reports the current state of its accounts. One failing connector is logged; the others

@@ -131,7 +131,6 @@ async function main(): Promise<number> {
 				log.error(`[${c.id}] ${errorMessage(e)}`);
 			}
 		}
-		state.save();
 		return failed ? 2 : 0;
 	}
 }

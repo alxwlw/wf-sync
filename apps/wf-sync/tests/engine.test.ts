@@ -1,8 +1,17 @@
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	describe,
+	expect,
+	setSystemTime,
+	spyOn,
+	test,
+} from 'bun:test';
 
 import type { Config } from '../src/config.ts';
 import { Connector } from '../src/connectors/base.ts';
@@ -551,6 +560,162 @@ describe('engine', () => {
 		});
 	});
 
+	describe('state commits', () => {
+		const own = (name: string) => {
+			const stateFile = join(dir, `commit-${name}.json`);
+			return { cfg: { ...config, stateFile }, state: new State(stateFile), stateFile };
+		};
+		const engine = (cfg: Config, state: State) => new SyncEngine(cfg, state, client, log);
+		const cash = (key: string): AccountData => ({
+			key,
+			name: key,
+			currency: 'USD',
+			accountType: 'CASH',
+			holdings: Object.assign(new HoldingsSnapshot(), { cash: { USD: '1' } }),
+		});
+		const card = (key: string): AccountData => ({
+			key,
+			name: key,
+			currency: 'UAH',
+			accountType: 'CASH',
+			transactions: [
+				{
+					id: `${key}-1`,
+					time: new Date('2028-01-14T10:00:00Z'),
+					amount: '-5',
+					currency: 'UAH',
+					balanceAfter: '95',
+				},
+			],
+		});
+		const stamp = Math.floor(NOW.getTime() / 1000);
+
+		/** Stores something of its own and then fails. */
+		class Rotating extends Connector {
+			async fetch(): Promise<AccountData[]> {
+				this.stored('token', () => 'fresh');
+				throw new Error('boom');
+			}
+		}
+
+		test('one save per connector pass', async () => {
+			const { cfg, state } = own('count');
+			const connectors = ['count-a', 'count-b'].map((id) => {
+				const c = new StaticConnector(id, 'x', undefined, {}, ctx());
+				c.accounts = [cash(id)];
+				return c;
+			});
+			const save = spyOn(state, 'save');
+
+			const summary = await engine(cfg, state).run(connectors);
+
+			expect(summary.ok).toEqual(['count-a', 'count-b']);
+			expect(save).toHaveBeenCalledTimes(2);
+		});
+
+		test('what a connector stored survives its own failed fetch', async () => {
+			const { cfg, state, stateFile } = own('failed-fetch');
+
+			await engine(cfg, state).run([
+				new Rotating('p', 'x', undefined, {}, ctx(state.connector('p'))),
+			]);
+
+			expect(new State(stateFile).connector('p').token).toBe('fresh');
+		});
+
+		test('a dry run saves nothing, a failed fetch included', async () => {
+			const { cfg, state, stateFile } = own('dry-failed');
+
+			await engine(cfg, state).run(
+				[new Rotating('p', 'x', undefined, {}, ctx(state.connector('p')))],
+				{ dryRun: true },
+			);
+
+			expect(existsSync(stateFile)).toBe(false);
+		});
+
+		test('an asset switched to MANUAL stays switched when no connector ran', async () => {
+			const { cfg, state, stateFile } = own('audit');
+			state.assets.OBSCURE = { id: 'obscure', mode: 'MARKET', createdAt: 0 };
+
+			await engine(cfg, state).run([]);
+
+			expect(new State(stateFile).assets.OBSCURE?.mode).toBe('MANUAL');
+		});
+
+		test('an audit that switches nothing saves nothing', async () => {
+			const { cfg, state } = own('audit-quoted');
+			state.assets.QUOTED = { id: 'quoted', mode: 'MARKET', createdAt: 0 };
+			const latest = spyOn(client, 'latestQuotes').mockResolvedValue({
+				quoted: { quote: { timestamp: NOW.toISOString() } },
+			} as Awaited<ReturnType<WealthfolioClient['latestQuotes']>>);
+			const save = spyOn(state, 'save');
+
+			await engine(cfg, state).run([]);
+			latest.mockRestore();
+
+			expect(save).not.toHaveBeenCalled();
+		});
+
+		test("the engine leaves the connector's state alone", async () => {
+			const { cfg, state, stateFile } = own('places');
+			const c = new CategorizingConnector(
+				'places',
+				'x',
+				undefined,
+				{},
+				ctx(state.connector('places')),
+			);
+			c.accounts = [card('places-card')];
+
+			await engine(cfg, state).run([c]);
+
+			const saved = new State(stateFile);
+			const accountId = saved.accounts['places-card']!;
+			expect(saved.connector('places')).toEqual({});
+			expect(saved.books).toEqual({
+				'places-card': { ids: { 'places-card-1': stamp }, balance: '95', nextAdjustment: 1 },
+			});
+			expect(saved.spending).toEqual({
+				accounts: { [accountId]: true },
+				rules: { places: String(Bun.hash(JSON.stringify(c.rules))) },
+			});
+		});
+
+		test('a failed first import leaves no book behind', async () => {
+			const { cfg, state, stateFile } = own('no-book');
+			const c = new StaticConnector('no-book', 'x', undefined, {}, ctx());
+			c.accounts = [card('no-book-card')];
+			wf.failBulkOnce();
+
+			const summary = await engine(cfg, state).run([c]);
+
+			expect(summary.failed.map((f) => f.id)).toEqual(['no-book']);
+			expect(new State(stateFile).books).toStrictEqual({});
+		});
+
+		test("a pass keeps the book's adjustment number", async () => {
+			const { cfg, stateFile } = own('number');
+			writeFileSync(
+				stateFile,
+				JSON.stringify({
+					version: 2,
+					books: { 'number-card': { ids: {}, balance: '100', nextAdjustment: 7 } },
+				}),
+			);
+			const c = new StaticConnector('number', 'x', undefined, {}, ctx());
+			c.accounts = [card('number-card')];
+
+			await engine(cfg, new State(stateFile)).run([c]);
+
+			expect(new State(stateFile).books['number-card']).toEqual({
+				ids: { 'number-card-1': stamp },
+				balance: '95',
+				nextAdjustment: 7,
+			});
+		});
+	});
+
 	describe('operation ids', () => {
 		afterEach(() => {
 			setSystemTime(NOW);
@@ -592,13 +757,7 @@ describe('engine', () => {
 					wf.db.activities
 						.filter((x) => x.idempotencyKey.startsWith(`wfsync:${key}:`))
 						.map((x) => x.sourceRecordId),
-				book: () =>
-					(
-						new State(stateFile).connector(key).books as Record<
-							string,
-							{ ids: Record<string, number>; balance: string }
-						>
-					)[key]!,
+				book: () => new State(stateFile).books[key]!,
 			};
 		};
 
@@ -632,15 +791,22 @@ describe('engine', () => {
 		test('ids from a state file of the previous version still dedupe', async () => {
 			const card = account('ids-upgrade');
 			const known = op('old', 119, '-100', '900');
-			// The previous version stored the time of the operation itself.
-			const previous = new State(card.stateFile);
-			previous.connector('ids-upgrade').books = {
-				'ids-upgrade': {
-					ids: { old: Math.floor(known.time.getTime() / 1000) },
-					balance: '900',
-				},
-			};
-			previous.save();
+			// The previous version stored the time of the operation itself, in a file with no `version`.
+			writeFileSync(
+				card.stateFile,
+				JSON.stringify({
+					connectors: {
+						'ids-upgrade': {
+							books: {
+								'ids-upgrade': {
+									ids: { old: Math.floor(known.time.getTime() / 1000) },
+									balance: '900',
+								},
+							},
+						},
+					},
+				}),
+			);
 			// The previous code dropped the id at the end of the day 5 pass, so day 6 tells them apart.
 			for (const day of [0, 5, 6]) await card.pass(day, [known]);
 

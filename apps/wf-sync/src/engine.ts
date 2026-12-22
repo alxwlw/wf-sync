@@ -105,6 +105,8 @@ export class SyncEngine {
 				const msg = errorMessage(e);
 				this.log.error(`[${c.id}] fetch failed: ${msg}`);
 				summary.failed.push({ id: c.id, error: msg });
+				// What the connector stored before it failed (a rotated token, say) stays.
+				if (!opts.dryRun) this.state.save();
 			}
 		}
 
@@ -155,7 +157,7 @@ export class SyncEngine {
 							`[${connector.id}] ${a.name}: snapshot with ${holdings.length} position(s), cash ${fmtCash(a.holdings.cash)}`,
 						);
 					} else if (a.transactions) {
-						summary.activities += await this.importTransactions(connector.id, accountId, a);
+						summary.activities += await this.importTransactions(accountId, a);
 					}
 					summary.accounts++;
 				}
@@ -188,7 +190,6 @@ export class SyncEngine {
 					this.log.warn(`Market data sync request failed: ${errorMessage(e)}`),
 				);
 		}
-		this.state.save();
 		return summary;
 	}
 
@@ -276,10 +277,7 @@ export class SyncEngine {
 	 */
 	private async joinSpendingReports(connector: Connector, accountId: string): Promise<void> {
 		if (!connector.spendingRules?.().length) return;
-		const joined = (this.state.connector(connector.id).spendingAccounts ??= {}) as Record<
-			string,
-			boolean
-		>;
+		const joined = this.state.spending.accounts;
 		if (joined[accountId]) return;
 		try {
 			const { accountIds } = await this.wf.spendingAccounts();
@@ -294,12 +292,12 @@ export class SyncEngine {
 	private async seedSpendingRules(connector: Connector): Promise<void> {
 		const rules = connector.spendingRules?.() ?? [];
 		if (!rules.length) return;
-		const cstate = this.state.connector(connector.id);
+		const seeded = this.state.spending.rules;
 		const version = String(Bun.hash(JSON.stringify(rules)));
-		if (cstate.spendingRules === version) return;
+		if (seeded[connector.id] === version) return;
 		try {
 			for (const rule of rules) await this.wf.upsertSpendingRule(rule);
-			cstate.spendingRules = version;
+			seeded[connector.id] = version;
 		} catch (e) {
 			this.log.warn(`[${connector.id}] could not seed spending rules: ${errorMessage(e)}`);
 		}
@@ -362,6 +360,7 @@ export class SyncEngine {
 			this.log.warn(`Could not read latest quotes: ${errorMessage(e)}`);
 			return;
 		}
+		let switched = false;
 		for (const [symbol, a] of market) {
 			const q = latest[a.id];
 			if (q?.quote) {
@@ -376,6 +375,7 @@ export class SyncEngine {
 			try {
 				await this.wf.setQuoteMode(a.id, 'MANUAL');
 				a.mode = 'MANUAL';
+				switched = true;
 				this.log.info(
 					`${symbol}: no market quotes from Wealthfolio providers — switched to wf-sync prices (MANUAL)`,
 				);
@@ -383,29 +383,23 @@ export class SyncEngine {
 				this.log.warn(`${symbol}: could not switch to MANUAL: ${errorMessage(e)}`);
 			}
 		}
+		if (switched) this.state.save();
 	}
 
 	// ---------------------------------------------------------------------------
 	// transactions
 
-	private async importTransactions(
-		connectorId: string,
-		accountId: string,
-		a: AccountData,
-	): Promise<number> {
-		const cstate = this.state.connector(connectorId);
-		// Our own persisted JSON, so the shape is trusted.
-		cstate.books ??= {};
-		const books = cstate.books as Record<string, { ids: Record<string, number>; balance?: Dec }>;
-		const book = (books[a.key] ??= { ids: {} });
+	private async importTransactions(accountId: string, a: AccountData): Promise<number> {
+		// No book until the first write succeeds: a missing one means "never imported".
+		const book = this.state.books[a.key];
 		const txns = [...(a.transactions ?? [])].sort((x, y) => x.time.getTime() - y.time.getTime());
-		const fresh = txns.filter((t) => !(t.id in book.ids));
+		const fresh = txns.filter((t) => !(t.id in (book?.ids ?? {})));
 		const creates: NewWfActivity[] = [];
 
 		// First import: back out the balance before the earliest operation. Kept local until the
 		// write succeeds — if it fails, the next run must try the opening balance again.
 		let running: Dec;
-		if (book.balance === undefined) {
+		if (book === undefined) {
 			const first = txns[0];
 			let opening: Dec = '0';
 			let at = new Date();
@@ -459,11 +453,15 @@ export class SyncEngine {
 		const written = creates.length ? await this.writeActivities(accountId, creates) : 0;
 		const now = Date.now();
 		// Every returned operation is stamped, not only the new ones: the term runs from the last return.
-		for (const t of txns) book.ids[t.id] = Math.floor(now / 1000);
-		book.ids = Object.fromEntries(
-			Object.entries(book.ids).filter(([, ts]) => now - ts * 1000 <= KEEP_IDS_DAYS * DAY_MS),
-		);
-		book.balance = running;
+		const ids = { ...book?.ids };
+		for (const t of txns) ids[t.id] = Math.floor(now / 1000);
+		this.state.books[a.key] = {
+			balance: running,
+			ids: Object.fromEntries(
+				Object.entries(ids).filter(([, ts]) => now - ts * 1000 <= KEEP_IDS_DAYS * DAY_MS),
+			),
+			nextAdjustment: book?.nextAdjustment ?? 1,
+		};
 
 		if (written)
 			this.log.info(`${a.name}: wrote ${written} activit(ies), balance ${running} ${a.currency}`);

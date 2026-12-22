@@ -36,9 +36,10 @@ import type { Logger } from '../log.ts';
 import type { AccountData, SpendingRule } from '../models.ts';
 
 export interface ConnectorContext {
-	/** Persistent object private to this connector; saved after every run. */
+	/** Persistent object private to this connector; saved after every pass of this connector, failed ones included. */
 	state: Record<string, unknown>;
 	log: Logger;
+	/** Saves at once, for what must survive a restart in the middle of a pass. */
 	saveState: () => void;
 }
 
