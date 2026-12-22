@@ -199,6 +199,7 @@ describe('zerion', () => {
 		wallets[evm] = [];
 		api.calls.length = 0;
 		await connector(evm).fetch();
+		expect(api.calls[0]!.path).toStartWith(`/v1/wallets/${evm}/positions/?`);
 		const params = new URL(`http://x${api.calls[0]!.path}`).searchParams;
 		expect(params.get('filter[positions]')).toBe('no_filter');
 		expect(params.get('filter[trash]')).toBe('only_non_trash');
