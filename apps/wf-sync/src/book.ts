@@ -25,6 +25,28 @@ export type Entry =
 
 export type Source = Pick<AccountData, 'transactions' | 'currentBalance'>;
 
+/** A record wf-sync wrote earlier: its id and the signed amount by which it moves cash now. */
+export interface HeldEntry {
+	id: string;
+	amount: Dec;
+}
+
+/** The book as Wealthfolio has it. Without held records it is the book passed in. */
+export function restore(book: Book | undefined, held: HeldEntry[], now: Date): Book | undefined {
+	if (held.length === 0) return book;
+	let balance: Dec = '0';
+	// An id that is only in the old book stays: an operation deleted by hand is not created again.
+	const ids = { ...book?.ids };
+	let nextAdjustment = book?.nextAdjustment ?? 1;
+	for (const { id, amount } of held) {
+		balance = add(balance, amount);
+		ids[id] = Math.floor(now.getTime() / 1000);
+		const made = /^adj-(\d+)$/.exec(id);
+		if (made) nextAdjustment = Math.max(nextAdjustment, Number(made[1]) + 1);
+	}
+	return { balance, ids, nextAdjustment };
+}
+
 /** What to write, and the book once it is written. The book passed in is not changed. */
 export function settle(
 	book: Book | undefined,

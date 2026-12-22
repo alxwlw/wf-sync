@@ -432,6 +432,9 @@ describe('engine', () => {
 	});
 
 	describe('the balance in Wealthfolio', () => {
+		afterEach(() => {
+			setSystemTime(NOW);
+		});
 		const PLUS = ['CREDIT', 'DEPOSIT', 'TRANSFER_IN'];
 		const records = (key: string) =>
 			wf.db.activities.filter((x) => x.idempotencyKey.startsWith(`wfsync:${key}:`));
@@ -495,6 +498,88 @@ describe('engine', () => {
 
 			expect(cash('lost')).toBe(830);
 			expect(ids('lost').sort()).toEqual(['a', 'adj-1', 'b', 'c', 'opening']);
+		});
+
+		/** The book the account's state file holds. */
+		const book = (key: string) => new State(join(dir, `${key}.json`)).books[key];
+		/** The warnings about one account, from here on. */
+		const warnings = (key: string) => {
+			const warn = spyOn(log, 'warn');
+			return () => {
+				const own = warn.mock.calls.map(([m]) => m).filter((m) => m.startsWith(`${key}:`));
+				warn.mockRestore();
+				return own;
+			};
+		};
+
+		test('a difference that grew after a lost answer is adjusted in full', async () => {
+			const pass = account('grown');
+			const b = op('b', 11, '0', '850');
+			await pass({ transactions: [op('a', 10, '-100', '900')] });
+			wf.loseAnswerOnce();
+			const failed = await pass({ transactions: [b] });
+			expect(failed.failed.map((f) => f.id)).toEqual(['grown']);
+			const said = warnings('grown');
+			const retried = await pass({ transactions: [b, op('c', 12, '-20', '820')] });
+			expect(retried.failed).toEqual([]);
+
+			expect(cash('grown')).toBe(820);
+			expect(records('grown').map((x) => [x.sourceRecordId, x.amount])).toEqual([
+				['opening', '1000'],
+				['a', '100'],
+				['b', '0'],
+				['adj-1', '50'],
+				['c', '20'],
+				['adj-2', '10'],
+			]);
+			expect(retried.activities).toBe(2);
+			expect(book('grown')?.balance).toBe('820');
+			// The refused batch wrote nothing, so only the adjustment that was written is announced.
+			expect(said()).toEqual([
+				'grown: 4 record(s) already in Wealthfolio, balance recalculated from them',
+				'grown: balance drift -10 UAH, adding an adjustment for review',
+			]);
+		});
+
+		test('an operation that comes back after its id was dropped changes nothing', async () => {
+			const pass = account('returned');
+			const gone = op('gone', 10, '-100', '900');
+			const recent = op('recent', 11, '-50', '850');
+			await pass({ transactions: [gone] });
+			setSystemTime(daysFromNow(121));
+			await pass({ transactions: [recent] });
+			setSystemTime(daysFromNow(122));
+			const summary = await pass({ transactions: [gone, recent] });
+			expect(summary.failed).toEqual([]);
+
+			expect(cash('returned')).toBe(850);
+			expect(ids('returned')).toEqual(['opening', 'gone', 'recent']);
+			expect(summary.activities).toBe(0);
+			expect(book('returned')?.balance).toBe('850');
+		});
+
+		test('a lost state.json does not reuse the number of an adjustment', async () => {
+			const pass = account('renumber');
+			await pass({ transactions: [], currentBalance: '100' });
+			await pass({ transactions: [], currentBalance: '50' });
+			rmSync(join(dir, 'renumber.json'));
+			const summary = await pass({ transactions: [], currentBalance: '30' });
+			expect(summary.failed).toEqual([]);
+
+			expect(cash('renumber')).toBe(30);
+			expect(ids('renumber')).toEqual(['opening', 'adj-1', 'adj-2']);
+		});
+
+		test('a second refusal in a row fails the connector', async () => {
+			const pass = account('refused');
+			// The key is taken by a record of another account, so reading this one does not show it.
+			wf.db.activities.push({ accountId: 'elsewhere', idempotencyKey: 'wfsync:refused:a' });
+			const summary = await pass({ transactions: [op('a', 10, '-100', '900')] });
+
+			expect(summary.failed.map((f) => f.id)).toEqual(['refused']);
+			expect(summary.failed[0]?.error).toContain('Duplicate activity detected');
+			expect(book('refused')).toBeUndefined();
+			expect(summary.activities).toBe(0);
 		});
 	});
 });

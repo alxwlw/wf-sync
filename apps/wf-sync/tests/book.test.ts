@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 
-import { type Book, type Entry, type Source, settle } from '../src/book.ts';
+import {
+	type Book,
+	type Entry,
+	type HeldEntry,
+	restore,
+	type Source,
+	settle,
+} from '../src/book.ts';
 import type { CashTransaction } from '../src/models.ts';
 
 const NOW = new Date('2026-10-10T12:00:00Z');
@@ -219,5 +226,68 @@ describe('settle', () => {
 			'e',
 			{ kind: 'adjustment', id: 'adj-1', time: NOW, amount: '-30' },
 		]);
+	});
+});
+
+describe('restore', () => {
+	const held = (id: string, amount: string): HeldEntry => ({ id, amount });
+
+	test('the balance is what the held records add up to', () => {
+		const book = restore(
+			booked('1000'),
+			[held('opening', '1000'), held('a', '-100'), held('adj-1', '-50')],
+			NOW,
+		);
+		expect(book?.balance).toBe('850');
+	});
+
+	test("ids: held ones are stamped now, the book's own keep their stamps", () => {
+		const before = booked('1', { x: 1600, both: 1700 });
+		const book = restore(before, [held('a', '1'), held('both', '2')], NOW);
+		expect(book?.ids).toEqual({ x: 1600, both: SEC, a: SEC });
+	});
+
+	test('the next adjustment comes after every held one', () => {
+		const next = (book: Book | undefined, ...ids: string[]) =>
+			restore(
+				book,
+				ids.map((id) => held(id, '1')),
+				NOW,
+			)?.nextAdjustment;
+		const third = { ...booked('0'), nextAdjustment: 3 };
+		expect(next(third, 'adj-7', 'adj-2')).toBe(8);
+		expect(next(third, 'a')).toBe(3);
+		// Ids of the previous version and ids that only look alike are not numbers.
+		expect(next(undefined, 'adj-op1-950', 'adj-balance-50', 'xadj-9', 'adj-9x')).toBe(1);
+		expect(next(undefined, 'a')).toBe(1);
+	});
+
+	test('nothing held: the book stays as it was', () => {
+		expect(restore(undefined, [], NOW)).toBeUndefined();
+		const book = { ...booked('70', { a: 1600 }), nextAdjustment: 4 };
+		expect(restore(book, [], NOW)).toEqual({ balance: '70', ids: { a: 1600 }, nextAdjustment: 4 });
+	});
+
+	test('an operation deleted by hand is not booked again', () => {
+		const book = restore(
+			booked('850', { a: SEC, b: SEC }),
+			[held('opening', '1000'), held('a', '-100')],
+			NOW,
+		);
+		expect(book?.balance).toBe('900');
+
+		const after = pass(book, {
+			transactions: [op('a', '10:00:00', '-100', '900'), op('b', '11:00:00', '-50', '850')],
+		});
+		expect(after.records).toEqual([{ kind: 'adjustment', id: 'adj-1', time: NOW, amount: '-50' }]);
+		expect(after.book.balance).toBe('850');
+	});
+
+	test('the book passed in is not changed', () => {
+		const book = booked('1000', { x: 1600 });
+		const records = [held('a', '-100'), held('adj-5', '7')];
+		const before = structuredClone({ book, records });
+		expect(restore(book, records, NOW)?.balance).toBe('-93');
+		expect({ book, records }).toEqual(before);
 	});
 });

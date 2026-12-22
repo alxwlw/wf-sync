@@ -4,7 +4,7 @@
  * A failing connector is logged and skipped; the others still sync.
  */
 
-import { settle } from './book.ts';
+import { type Book, type Entry, restore, settle } from './book.ts';
 import type { Config } from './config.ts';
 import { type Connector, resolveConnector } from './connectors/base.ts';
 import { type Dec, isZero, toNumber } from './decimal.ts';
@@ -15,7 +15,6 @@ import { type Price, PriceOracle } from './pricing.ts';
 import type { AssetState, State } from './state.ts';
 import { isUsdStable } from './symbols.ts';
 import {
-	type NewWfActivity,
 	PROVIDER,
 	toActivity,
 	type WealthfolioClient,
@@ -384,8 +383,22 @@ export class SyncEngine {
 	// transactions
 
 	private async importTransactions(accountId: string, a: AccountData): Promise<number> {
-		// No book until the first write succeeds, so a failed first import is tried again.
-		const { book, entries } = settle(this.state.books[a.key], a, new Date());
+		const now = new Date();
+		const known = this.state.books[a.key];
+		let plan = settle(known, a, now);
+		try {
+			await this.writeEntries(accountId, a, plan.entries);
+		} catch (e) {
+			if (!/duplicate|unique constraint|idempotency/i.test(errorMessage(e))) throw e;
+			// Wealthfolio has some of these already: the answer to an earlier write or the state was
+			// lost, or an operation came back after its id was dropped. A second refusal is an error.
+			plan = settle(await this.restoreBook(accountId, a, known, now), a, now);
+			await this.writeEntries(accountId, a, plan.entries);
+		}
+		// No book until the write succeeds, so a failed first import is tried again.
+		const { book, entries } = plan;
+		this.state.books[a.key] = book;
+
 		for (const e of entries) {
 			if (e.kind === 'adjustment') {
 				this.log.warn(
@@ -393,36 +406,30 @@ export class SyncEngine {
 				);
 			}
 		}
-		const creates = entries.map((e) => toActivity(accountId, a, e));
-		const written = creates.length ? await this.writeActivities(accountId, creates) : 0;
-		this.state.books[a.key] = book;
-
-		if (written)
+		if (entries.length)
 			this.log.info(
-				`${a.name}: wrote ${written} activit(ies), balance ${book.balance} ${a.currency}`,
+				`${a.name}: wrote ${entries.length} activit(ies), balance ${book.balance} ${a.currency}`,
 			);
-		return written;
+		return entries.length;
 	}
 
-	/**
-	 * Bulk insert. If Wealthfolio already has some of these (it committed an earlier
-	 * batch but our state wasn't saved — crash, timeout, lost state.json), the whole
-	 * batch is rejected on the idempotency key; drop the ones it has and retry once.
-	 */
-	private async writeActivities(accountId: string, creates: NewWfActivity[]): Promise<number> {
-		try {
-			await this.wf.createActivities(creates);
-			return creates.length;
-		} catch (e) {
-			if (!/duplicate|unique constraint|idempotency/i.test(errorMessage(e))) throw e;
-		}
-		const existing = await this.wf.existingIdempotencyKeys(accountId);
-		const missing = creates.filter((c) => !existing.has(c.idempotencyKey));
-		this.log.warn(
-			`${creates.length - missing.length} activit(ies) were already in Wealthfolio; writing the other ${missing.length}`,
-		);
-		if (missing.length) await this.wf.createActivities(missing);
-		return missing.length;
+	private async restoreBook(
+		accountId: string,
+		a: AccountData,
+		book: Book | undefined,
+		now: Date,
+	): Promise<Book | undefined> {
+		const held = await this.wf.heldEntries(accountId, a.key);
+		if (held.length)
+			this.log.warn(
+				`${a.name}: ${held.length} record(s) already in Wealthfolio, balance recalculated from them`,
+			);
+		return restore(book, held, now);
+	}
+
+	private async writeEntries(accountId: string, a: AccountData, entries: Entry[]): Promise<void> {
+		if (entries.length)
+			await this.wf.createActivities(entries.map((e) => toActivity(accountId, a, e)));
 	}
 
 	private printAccount(a: AccountData): void {
