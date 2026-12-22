@@ -4,24 +4,19 @@
  * A failing connector is logged and skipped; the others still sync.
  */
 
+import { type Book, type Entry, restore, settle } from './book.ts';
 import type { Config } from './config.ts';
 import { type Connector, resolveConnector } from './connectors/base.ts';
-import { abs, add, cmp, type Dec, isZero, sign, sub, toNumber } from './decimal.ts';
+import { type Dec, isZero, toNumber } from './decimal.ts';
 import { errorMessage } from './json.ts';
 import type { Logger } from './log.ts';
-import {
-	type AccountData,
-	type CashTransaction,
-	HoldingsSnapshot,
-	type Position,
-	trackingMode,
-} from './models.ts';
+import { type AccountData, HoldingsSnapshot, type Position, trackingMode } from './models.ts';
 import { type Price, PriceOracle } from './pricing.ts';
 import type { AssetState, State } from './state.ts';
 import { isUsdStable } from './symbols.ts';
 import {
-	type NewWfActivity,
 	PROVIDER,
+	toActivity,
 	type WealthfolioClient,
 	type WfAccount,
 	type WfAsset,
@@ -37,8 +32,6 @@ export interface RunSummary {
 
 const DAY_MS = 86_400_000;
 const STALE_QUOTE_DAYS = 4;
-/** An operation id is kept this long after the last pass in which the source returned it. */
-const KEEP_IDS_DAYS = 120;
 
 export interface BuiltConnectors {
 	connectors: Connector[];
@@ -105,6 +98,8 @@ export class SyncEngine {
 				const msg = errorMessage(e);
 				this.log.error(`[${c.id}] fetch failed: ${msg}`);
 				summary.failed.push({ id: c.id, error: msg });
+				// What the connector stored before it failed (a rotated token, say) stays.
+				if (!opts.dryRun) this.state.save();
 			}
 		}
 
@@ -155,7 +150,7 @@ export class SyncEngine {
 							`[${connector.id}] ${a.name}: snapshot with ${holdings.length} position(s), cash ${fmtCash(a.holdings.cash)}`,
 						);
 					} else if (a.transactions) {
-						summary.activities += await this.importTransactions(connector.id, accountId, a);
+						summary.activities += await this.importTransactions(accountId, a);
 					}
 					summary.accounts++;
 				}
@@ -188,7 +183,6 @@ export class SyncEngine {
 					this.log.warn(`Market data sync request failed: ${errorMessage(e)}`),
 				);
 		}
-		this.state.save();
 		return summary;
 	}
 
@@ -276,10 +270,7 @@ export class SyncEngine {
 	 */
 	private async joinSpendingReports(connector: Connector, accountId: string): Promise<void> {
 		if (!connector.spendingRules?.().length) return;
-		const joined = (this.state.connector(connector.id).spendingAccounts ??= {}) as Record<
-			string,
-			boolean
-		>;
+		const joined = this.state.spending.accounts;
 		if (joined[accountId]) return;
 		try {
 			const { accountIds } = await this.wf.spendingAccounts();
@@ -294,12 +285,12 @@ export class SyncEngine {
 	private async seedSpendingRules(connector: Connector): Promise<void> {
 		const rules = connector.spendingRules?.() ?? [];
 		if (!rules.length) return;
-		const cstate = this.state.connector(connector.id);
+		const seeded = this.state.spending.rules;
 		const version = String(Bun.hash(JSON.stringify(rules)));
-		if (cstate.spendingRules === version) return;
+		if (seeded[connector.id] === version) return;
 		try {
 			for (const rule of rules) await this.wf.upsertSpendingRule(rule);
-			cstate.spendingRules = version;
+			seeded[connector.id] = version;
 		} catch (e) {
 			this.log.warn(`[${connector.id}] could not seed spending rules: ${errorMessage(e)}`);
 		}
@@ -362,6 +353,7 @@ export class SyncEngine {
 			this.log.warn(`Could not read latest quotes: ${errorMessage(e)}`);
 			return;
 		}
+		let switched = false;
 		for (const [symbol, a] of market) {
 			const q = latest[a.id];
 			if (q?.quote) {
@@ -376,6 +368,7 @@ export class SyncEngine {
 			try {
 				await this.wf.setQuoteMode(a.id, 'MANUAL');
 				a.mode = 'MANUAL';
+				switched = true;
 				this.log.info(
 					`${symbol}: no market quotes from Wealthfolio providers — switched to wf-sync prices (MANUAL)`,
 				);
@@ -383,172 +376,61 @@ export class SyncEngine {
 				this.log.warn(`${symbol}: could not switch to MANUAL: ${errorMessage(e)}`);
 			}
 		}
+		if (switched) this.state.save();
 	}
 
 	// ---------------------------------------------------------------------------
 	// transactions
 
-	private async importTransactions(
-		connectorId: string,
-		accountId: string,
-		a: AccountData,
-	): Promise<number> {
-		const cstate = this.state.connector(connectorId);
-		// Our own persisted JSON, so the shape is trusted.
-		cstate.books ??= {};
-		const books = cstate.books as Record<string, { ids: Record<string, number>; balance?: Dec }>;
-		const book = (books[a.key] ??= { ids: {} });
-		const txns = [...(a.transactions ?? [])].sort((x, y) => x.time.getTime() - y.time.getTime());
-		const fresh = txns.filter((t) => !(t.id in book.ids));
-		const creates: NewWfActivity[] = [];
-
-		// First import: back out the balance before the earliest operation. Kept local until the
-		// write succeeds — if it fails, the next run must try the opening balance again.
-		let running: Dec;
-		if (book.balance === undefined) {
-			const first = txns[0];
-			let opening: Dec = '0';
-			let at = new Date();
-			if (first?.balanceAfter !== undefined) {
-				opening = sub(first.balanceAfter, first.amount);
-				at = new Date(first.time.getTime() - 1000);
-			} else if (a.currentBalance !== undefined) {
-				opening = txns.reduce((s, t) => sub(s, t.amount), a.currentBalance);
-				if (first) at = new Date(first.time.getTime() - 1000);
-			}
-			if (!isZero(opening))
-				creates.push(
-					this.adjustment(accountId, a, opening, at, 'opening', 'Opening balance (wf-sync)', false),
-				);
-			running = opening;
-		} else {
-			running = book.balance;
-		}
-
-		for (const t of fresh) {
-			creates.push(this.toActivity(accountId, a, t));
-			running = add(running, t.amount);
-		}
-
-		// Reconcile against the source's own balance figure.
-		const last = txns.at(-1);
-		const target = last?.balanceAfter ?? (txns.length === 0 ? a.currentBalance : undefined);
-		if (target !== undefined) {
-			const drift = sub(target, running);
-			if (cmp(abs(drift), '0.005') > 0) {
-				this.log.warn(
-					`${a.name}: balance drift ${drift} ${a.currency}, adding an adjustment for review`,
-				);
-				// Deterministic id: recomputing the same drift after a crash dedupes instead of doubling.
-				const adjId = `adj-${last?.id ?? 'balance'}-${target}`;
-				creates.push(
-					this.adjustment(
-						accountId,
-						a,
-						drift,
-						new Date(),
-						adjId,
-						'Balance adjustment (wf-sync)',
-						true,
-					),
-				);
-				running = target;
-			}
-		}
-
-		const written = creates.length ? await this.writeActivities(accountId, creates) : 0;
-		const now = Date.now();
-		// Every returned operation is stamped, not only the new ones: the term runs from the last return.
-		for (const t of txns) book.ids[t.id] = Math.floor(now / 1000);
-		book.ids = Object.fromEntries(
-			Object.entries(book.ids).filter(([, ts]) => now - ts * 1000 <= KEEP_IDS_DAYS * DAY_MS),
-		);
-		book.balance = running;
-
-		if (written)
-			this.log.info(`${a.name}: wrote ${written} activit(ies), balance ${running} ${a.currency}`);
-		return written;
-	}
-
-	/**
-	 * Bulk insert. If Wealthfolio already has some of these (it committed an earlier
-	 * batch but our state wasn't saved — crash, timeout, lost state.json), the whole
-	 * batch is rejected on the idempotency key; drop the ones it has and retry once.
-	 */
-	private async writeActivities(accountId: string, creates: NewWfActivity[]): Promise<number> {
+	private async importTransactions(accountId: string, a: AccountData): Promise<number> {
+		const now = new Date();
+		// Without a book Wealthfolio is asked first: a lost state file is not a first import.
+		const known = this.state.books[a.key] ?? (await this.restoreBook(accountId, a, undefined, now));
+		let plan = settle(known, a, now);
 		try {
-			await this.wf.createActivities(creates);
-			return creates.length;
+			await this.writeEntries(accountId, a, plan.entries);
 		} catch (e) {
 			if (!/duplicate|unique constraint|idempotency/i.test(errorMessage(e))) throw e;
+			// Wealthfolio has some of these already: the answer to an earlier write or the state was
+			// lost, or an operation came back after its id was dropped. A second refusal is an error.
+			plan = settle(await this.restoreBook(accountId, a, known, now), a, now);
+			await this.writeEntries(accountId, a, plan.entries);
 		}
-		const existing = await this.wf.existingIdempotencyKeys(accountId);
-		const missing = creates.filter((c) => !existing.has(c.idempotencyKey));
-		this.log.warn(
-			`${creates.length - missing.length} activit(ies) were already in Wealthfolio; writing the other ${missing.length}`,
-		);
-		if (missing.length) await this.wf.createActivities(missing);
-		return missing.length;
+		// No book until the write succeeds, so a failed first import is tried again.
+		const { book, entries } = plan;
+		this.state.books[a.key] = book;
+
+		for (const e of entries) {
+			if (e.kind === 'adjustment') {
+				this.log.warn(
+					`${a.name}: balance drift ${e.amount} ${a.currency}, adding an adjustment for review`,
+				);
+			}
+		}
+		if (entries.length)
+			this.log.info(
+				`${a.name}: wrote ${entries.length} activit(ies), balance ${book.balance} ${a.currency}`,
+			);
+		return entries.length;
 	}
 
-	private toActivity(accountId: string, a: AccountData, t: CashTransaction): NewWfActivity {
-		const transfer = Boolean(t.metadata?.transfer);
-		const inflow = sign(t.amount) > 0;
-		return {
-			accountId,
-			activityType: transfer
-				? inflow
-					? 'TRANSFER_IN'
-					: 'TRANSFER_OUT'
-				: inflow
-					? 'DEPOSIT'
-					: 'WITHDRAWAL',
-			activityDate: t.time.toISOString(),
-			amount: abs(t.amount),
-			currency: t.currency || a.currency,
-			notes: t.description || undefined,
-			metadata: t.metadata ? JSON.stringify(t.metadata) : undefined,
-			sourceSystem: PROVIDER,
-			sourceRecordId: t.id,
-			sourceGroupId:
-				typeof t.metadata?.transferGroup === 'string' ? t.metadata.transferGroup : undefined,
-			idempotencyKey: `wfsync:${a.key}:${t.id}`,
-			status: 'POSTED',
-		};
-	}
-
-	/**
-	 * Balance correction. Only some Wealthfolio types move cash (ADJUSTMENT does not):
-	 *  - positive → CREDIT (no subtype): ignored by spending analytics;
-	 *  - negative opening balance → TRANSFER_OUT: money that left before the history window;
-	 *  - negative drift → WITHDRAWAL flagged for review: most likely a real expense the
-	 *    statement didn't show (e.g. a hold settled for a different amount).
-	 */
-	private adjustment(
+	private async restoreBook(
 		accountId: string,
 		a: AccountData,
-		amount: Dec,
-		at: Date,
-		id: string,
-		note: string,
-		review: boolean,
-	): NewWfActivity {
-		const positive = sign(amount) > 0;
-		const isOpening = id === 'opening';
-		return {
-			accountId,
-			activityType: positive ? 'CREDIT' : isOpening ? 'TRANSFER_OUT' : 'WITHDRAWAL',
-			activityDate: at.toISOString(),
-			amount: abs(amount),
-			currency: a.currency,
-			notes: note,
-			needsReview: review,
-			sourceSystem: PROVIDER,
-			sourceRecordId: id,
-			sourceGroupId: !positive && isOpening ? `wfsync:opening:${a.key}` : undefined,
-			idempotencyKey: `wfsync:${a.key}:${id}`,
-			status: 'POSTED',
-		};
+		book: Book | undefined,
+		now: Date,
+	): Promise<Book | undefined> {
+		const held = await this.wf.heldEntries(accountId, a.key);
+		if (held.length)
+			this.log.warn(
+				`${a.name}: ${held.length} record(s) already in Wealthfolio, balance recalculated from them`,
+			);
+		return restore(book, held, now);
+	}
+
+	private async writeEntries(accountId: string, a: AccountData, entries: Entry[]): Promise<void> {
+		if (entries.length)
+			await this.wf.createActivities(entries.map((e) => toActivity(accountId, a, e)));
 	}
 
 	private printAccount(a: AccountData): void {

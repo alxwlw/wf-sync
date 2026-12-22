@@ -1,171 +1,41 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	describe,
+	expect,
+	setSystemTime,
+	spyOn,
+	test,
+} from 'bun:test';
 
-import type { Config } from '../src/config.ts';
 import { Connector } from '../src/connectors/base.ts';
 import { SyncEngine } from '../src/engine.ts';
 import { createLogger } from '../src/log.ts';
-import {
-	type AccountData,
-	type CashTransaction,
-	HoldingsSnapshot,
-	type SpendingRule,
-} from '../src/models.ts';
+import { type AccountData, type CashTransaction, HoldingsSnapshot } from '../src/models.ts';
 import { State } from '../src/state.ts';
 import { WealthfolioClient } from '../src/wealthfolio.ts';
-import { ctx, json, mockServer } from './helpers.ts';
+import {
+	CategorizingConnector,
+	fakeLlama,
+	fakeWealthfolio,
+	makeConfig,
+	NOW,
+	StaticConnector,
+} from './engine-fakes.ts';
+import { ctx } from './helpers.ts';
 
-/** In-memory fake of the parts of the Wealthfolio API wf-sync uses. */
-function fakeWealthfolio() {
-	const db = {
-		accounts: [] as any[],
-		assets: [] as any[],
-		snapshots: [] as any[],
-		activities: [] as any[],
-		quotes: [] as any[],
-		modes: [] as any[],
-		spending: { enabled: true, accountIds: ['enrolled-by-hand'] },
-		rules: [] as any[],
-	};
-	let n = 0;
-	let failNextBulk = false;
-	let failSpending = false;
-	const server = mockServer(async (req, url) => {
-		const p = url.pathname.replace('/api/v1', '');
-		if (p === '/auth/status') return json({ requiresPassword: true });
-		if (p === '/auth/login') {
-			const { password } = (await req.json()) as any;
-			if (password !== 'pw') return json({ error: 'bad' }, 401);
-			return new Response(JSON.stringify({ authenticated: true }), {
-				headers: {
-					'set-cookie': 'wf_session=tok123; HttpOnly; Path=/',
-					'content-type': 'application/json',
-				},
-			});
-		}
-		if (req.headers.get('authorization') !== 'Bearer tok123')
-			return json({ error: 'unauthorized' }, 401);
-		const body = req.method === 'GET' ? undefined : await req.json().catch(() => undefined);
-		if (p === '/accounts' && req.method === 'GET') return json(db.accounts);
-		if (p === '/accounts' && req.method === 'POST') {
-			const a = { id: `acc${++n}`, ...(body as object) };
-			db.accounts.push(a);
-			return json(a);
-		}
-		if (p === '/assets' && req.method === 'GET') return json(db.assets);
-		if (p === '/assets' && req.method === 'POST') {
-			const a = { id: `asset${++n}`, ...(body as object) };
-			db.assets.push(a);
-			return json(a);
-		}
-		if (p === '/snapshots') return (db.snapshots.push(body), new Response(null, { status: 200 }));
-		if (p === '/activities/bulk') {
-			if (failNextBulk) {
-				failNextBulk = false;
-				return json({ code: 500, message: 'database is locked' }, 500);
-			}
-			const creates = (body as any).creates as any[];
-			for (const c of creates) {
-				if (db.activities.some((x) => x.idempotencyKey === c.idempotencyKey)) {
-					// Same as the real server: the whole batch is rejected.
-					return json({ code: 400, message: 'Duplicate activity detected' }, 400);
-				}
-			}
-			db.activities.push(...creates);
-			return json({ created: creates, updated: [], deleted: [], errors: [] });
-		}
-		if (p === '/activities/search') {
-			const { page, pageSize, accountIdFilter } = body as any;
-			const rows = db.activities.filter((x) => x.accountId === accountIdFilter);
-			return json({
-				data: rows.slice(page * pageSize, (page + 1) * pageSize),
-				meta: { totalRowCount: rows.length },
-			});
-		}
-		if (p.startsWith('/spending/') && failSpending) return json({ message: 'no such route' }, 404);
-		if (p === '/spending/settings' && req.method === 'GET') return json(db.spending);
-		if (p === '/spending/settings' && req.method === 'PUT') {
-			Object.assign(db.spending, body);
-			return json(db.spending);
-		}
-		if (p === '/spending/rules/upsert') return (db.rules.push(body), json(body));
-		if (p === '/market-data/quotes/latest') return json({});
-		if (p === '/market-data/sync') return new Response(null, { status: 200 });
-		if (p.startsWith('/market-data/quotes/'))
-			return (db.quotes.push(body), new Response(null, { status: 204 }));
-		if (p.startsWith('/assets/pricing-mode/'))
-			return (db.modes.push({ id: p.split('/').pop(), ...(body as object) }), json({}));
-		return json({ error: `unhandled ${req.method} ${p}` }, 404);
-	});
-	return {
-		...server,
-		db,
-		failBulkOnce: () => (failNextBulk = true),
-		failSpending: (fail: boolean) => (failSpending = fail),
-	};
-}
-
-const llama = mockServer((_req, url) => {
-	const ids = url.pathname.split('/').pop()!.split(',');
-	const coins: Record<string, any> = {};
-	for (const id of ids) {
-		if (id === 'coingecko:bitcoin') coins[id] = { price: 100000, symbol: 'BTC', confidence: 0.99 };
-		if (id === 'solana:MintJTO') coins[id] = { price: 2, symbol: 'JTO', confidence: 0.99 };
-	}
-	return json({ coins });
-});
-
-class StaticConnector extends Connector {
-	accounts: AccountData[] = [];
-	synced = 0;
-	async fetch() {
-		return structuredClone(this.accounts).map((a) => {
-			if (a.holdings) {
-				const h = new HoldingsSnapshot();
-				h.positions = a.holdings.positions;
-				h.cash = a.holdings.cash;
-				a.holdings = h;
-			}
-			a.transactions = a.transactions?.map((t) => ({ ...t, time: new Date(t.time) }));
-			return a;
-		});
-	}
-	override onSynced() {
-		this.synced++;
-	}
-}
-
-class CategorizingConnector extends StaticConnector {
-	rules: SpendingRule[] = [{ id: 'r1', name: 'One', pattern: 'x$', categoryId: 'cat_groceries' }];
-	override spendingRules() {
-		return this.rules;
-	}
-}
-
-function makeConfig(url: string, dir: string): Config {
-	return {
-		wealthfolioUrl: url,
-		wealthfolioPassword: 'pw',
-		baseCurrency: 'USD',
-		intervalMinutes: 60,
-		stateFile: join(dir, 'state.json'),
-		minValueUsd: 1,
-		stablecoinsAsCash: true,
-		pricing: { manualSymbols: [], exchanges: [] },
-		connectors: [],
-	};
-}
-
-/** Every operation below is from 2026, so each test also runs with ids past the retention term. */
-const NOW = new Date('2028-01-15T12:00:00Z');
+/** The fixed operations here are from 2026: at `NOW` their ids are past the retention term. */
 const DAY = 86_400_000;
 const daysFromNow = (days: number) => new Date(NOW.getTime() + days * DAY);
 
 describe('engine', () => {
 	const wf = fakeWealthfolio();
+	const llama = fakeLlama();
 	const dir = mkdtempSync(join(tmpdir(), 'wfsync-'));
 	const config = makeConfig(wf.url, dir);
 	const state = new State(config.stateFile);
@@ -181,6 +51,7 @@ describe('engine', () => {
 		wf.stop();
 		llama.stop();
 		delete process.env.WF_SYNC_LLAMA_URL;
+		rmSync(dir, { recursive: true, force: true });
 	});
 
 	test('holdings: stables → cash, dust dropped, one asset per symbol', async () => {
@@ -232,70 +103,6 @@ describe('engine', () => {
 		expect(wf.db.snapshots).toHaveLength(4);
 	});
 
-	test('transactions: opening balance, dedupe, drift adjustment', async () => {
-		const st = new State(config.stateFile);
-		const bank = new StaticConnector('bank', 'x', undefined, {}, ctx(st.connector('bank')));
-		const t = (
-			id: string,
-			h: number,
-			amount: string,
-			balanceAfter: string,
-			extra: Partial<CashTransaction> = {},
-		): CashTransaction => ({
-			id,
-			time: new Date(Date.UTC(2026, 9, 1, h)),
-			amount,
-			currency: 'UAH',
-			balanceAfter,
-			description: id,
-			...extra,
-		});
-		const card: AccountData = {
-			key: 'bank:card',
-			name: 'Card',
-			currency: 'UAH',
-			accountType: 'CASH',
-			currentBalance: '1300',
-			transactions: [
-				t('b', 11, '-100', '800', { metadata: { transfer: true, transferGroup: 'g1' } }),
-				t('a', 10, '-100', '900'),
-				t('c', 12, '500', '1300'),
-			],
-		};
-		bank.accounts = [card];
-
-		await new SyncEngine(config, st, client, log).run([bank]);
-		const acts = wf.db.activities.filter((x) => x.idempotencyKey.startsWith('wfsync:bank:card'));
-		expect(acts.map((x) => [x.activityType, x.amount, x.sourceRecordId])).toEqual([
-			['CREDIT', '1000', 'opening'],
-			['WITHDRAWAL', '100', 'a'],
-			['TRANSFER_OUT', '100', 'b'],
-			['DEPOSIT', '500', 'c'],
-		]);
-		expect(acts[2].sourceGroupId).toBe('g1');
-		expect(acts[0].activityDate).toBe('2026-10-01T09:59:59.000Z');
-		expect(wf.db.accounts.find((x) => x.providerAccountId === 'bank:card')).toMatchObject({
-			trackingMode: 'TRANSACTIONS',
-			accountType: 'CASH',
-		});
-
-		// Same window again + one new op: only the new one is imported.
-		bank.accounts = [
-			{ ...card, transactions: [...card.transactions!, t('d', 13, '-300', '1000')] },
-		];
-		await new SyncEngine(config, new State(config.stateFile), client, log).run([bank]);
-		const after = wf.db.activities.filter((x) => x.idempotencyKey.startsWith('wfsync:bank:card'));
-		expect(after.map((x) => x.sourceRecordId)).toEqual(['opening', 'a', 'b', 'c', 'd']);
-
-		// Source says balance is 950 but our books say 1000 → adjustment flagged for review.
-		bank.accounts = [{ ...card, currentBalance: '950', transactions: [t('e', 14, '0.00', '950')] }];
-		await new SyncEngine(config, new State(config.stateFile), client, log).run([bank]);
-		const adj = wf.db.activities
-			.filter((x) => x.idempotencyKey.startsWith('wfsync:bank:card'))
-			.at(-1);
-		expect(adj).toMatchObject({ activityType: 'WITHDRAWAL', amount: '50', needsReview: true });
-	});
-
 	test('failed write: opening balance is retried, not lost', async () => {
 		const st = new State(join(dir, 's2.json'));
 		const bank = new StaticConnector('bank2', 'x', undefined, {}, ctx(st.connector('bank2')));
@@ -329,6 +136,10 @@ describe('engine', () => {
 			['CREDIT', '100'],
 			['DEPOSIT', '50'],
 		]);
+		expect(wf.db.accounts.find((x) => x.providerAccountId === 'bank2:card')).toMatchObject({
+			trackingMode: 'TRANSACTIONS',
+			accountType: 'CASH',
+		});
 	});
 
 	test('activities already in Wealthfolio but missing from state are skipped, not a permanent error', async () => {
@@ -568,9 +379,6 @@ describe('engine', () => {
 			currency: 'UAH',
 			balanceAfter,
 		});
-		const old = op('old', 200, '-100', '900');
-		const recent = op('recent', 1, '-50', '850');
-
 		/** One account with its own state file; each pass reads it anew, as after a restart. */
 		const account = (key: string) => {
 			const stateFile = join(dir, `${key}.json`);
@@ -592,60 +400,243 @@ describe('engine', () => {
 					wf.db.activities
 						.filter((x) => x.idempotencyKey.startsWith(`wfsync:${key}:`))
 						.map((x) => x.sourceRecordId),
-				book: () =>
-					(
-						new State(stateFile).connector(key).books as Record<
-							string,
-							{ ids: Record<string, number>; balance: string }
-						>
-					)[key]!,
+				book: () => new State(stateFile).books[key]!,
 			};
 		};
-
-		test('an operation past the term is booked once, however often the source returns it', async () => {
-			const card = account('ids-repeat');
-			for (const day of [0, 1, 2]) await card.pass(day, [old, recent]);
-
-			expect(card.records()).toEqual(['opening', 'old', 'recent']);
-			expect(card.book().balance).toBe('850');
-		});
-
-		test('an id lives while the source returns the operation, whatever the gap between runs', async () => {
-			const card = account('ids-gap');
-			// Days 100 → 250: the daemon was off for longer than the term.
-			for (const day of [0, 100, 250, 251]) await card.pass(day, [old, recent]);
-
-			expect(card.records()).toEqual(['opening', 'old', 'recent']);
-		});
-
-		test('an id the source stopped returning is dropped 120 days later', async () => {
-			const card = account('ids-drop');
-			await card.pass(0, [op('gone', 119, '-100', '900'), recent]);
-			await card.pass(120, [recent]);
-			expect(Object.keys(card.book().ids).sort()).toEqual(['gone', 'recent']);
-
-			await card.pass(121, [recent]);
-			expect(Object.keys(card.book().ids)).toEqual(['recent']);
-			expect(card.records()).toEqual(['opening', 'gone', 'recent']);
-		});
 
 		test('ids from a state file of the previous version still dedupe', async () => {
 			const card = account('ids-upgrade');
 			const known = op('old', 119, '-100', '900');
-			// The previous version stored the time of the operation itself.
-			const previous = new State(card.stateFile);
-			previous.connector('ids-upgrade').books = {
-				'ids-upgrade': {
-					ids: { old: Math.floor(known.time.getTime() / 1000) },
-					balance: '900',
-				},
-			};
-			previous.save();
+			// The previous version stored the time of the operation itself, in a file with no `version`.
+			writeFileSync(
+				card.stateFile,
+				JSON.stringify({
+					connectors: {
+						'ids-upgrade': {
+							books: {
+								'ids-upgrade': {
+									ids: { old: Math.floor(known.time.getTime() / 1000) },
+									balance: '900',
+								},
+							},
+						},
+					},
+				}),
+			);
 			// The previous code dropped the id at the end of the day 5 pass, so day 6 tells them apart.
 			for (const day of [0, 5, 6]) await card.pass(day, [known]);
 
 			expect(card.records()).toEqual([]);
 			expect(card.book().balance).toBe('900');
+		});
+	});
+
+	describe('the balance in Wealthfolio', () => {
+		afterEach(() => {
+			setSystemTime(NOW);
+		});
+		const PLUS = ['CREDIT', 'DEPOSIT', 'TRANSFER_IN'];
+		const records = (key: string) =>
+			wf.db.activities.filter((x) => x.idempotencyKey.startsWith(`wfsync:${key}:`));
+		const ids = (key: string) => records(key).map((x) => x.sourceRecordId);
+		/** What the account holds in Wealthfolio: the records of wf-sync, added up. */
+		const cash = (key: string) =>
+			records(key).reduce(
+				(sum, x) => sum + (PLUS.includes(x.activityType) ? 1 : -1) * Number(x.amount),
+				0,
+			);
+		/** One account with its own state file; each pass reads it anew, as after a restart. */
+		const account = (key: string) => {
+			const cfg = { ...config, stateFile: join(dir, `${key}.json`) };
+			const connector = new StaticConnector(key, 'x', undefined, {}, ctx());
+			return (source: Pick<AccountData, 'transactions' | 'currentBalance'>) => {
+				connector.accounts = [{ key, name: key, currency: 'UAH', accountType: 'CASH', ...source }];
+				return new SyncEngine(cfg, new State(cfg.stateFile), client, log).run([connector]);
+			};
+		};
+		const op = (
+			id: string,
+			hour: number,
+			amount: string,
+			balanceAfter: string,
+		): CashTransaction => ({
+			id,
+			time: new Date(Date.UTC(2026, 9, 1, hour)),
+			amount,
+			currency: 'UAH',
+			balanceAfter,
+		});
+
+		test('follows the source when a balance comes back to an earlier value', async () => {
+			const pass = account('back');
+			const warn = spyOn(log, 'warn');
+			for (const currentBalance of ['100', '50', '100', '50']) {
+				const summary = await pass({ transactions: [], currentBalance });
+				expect(summary.failed).toEqual([]);
+			}
+
+			// Every adjustment is announced, the opening balance is not.
+			expect(warn.mock.calls.map(([m]) => m).filter((m) => m.startsWith('back:'))).toEqual(
+				['-50', '50', '-50'].map(
+					(drift) => `back: balance drift ${drift} UAH, adding an adjustment for review`,
+				),
+			);
+			warn.mockRestore();
+			expect(cash('back')).toBe(50);
+			expect(ids('back')).toEqual(['opening', 'adj-1', 'adj-2', 'adj-3']);
+		});
+
+		test('a lost answer does not adjust twice', async () => {
+			const pass = account('lost');
+			const b = op('b', 11, '0', '850');
+			await pass({ transactions: [op('a', 10, '-100', '900')] });
+			wf.loseAnswerOnce();
+			const failed = await pass({ transactions: [b] });
+			expect(failed.failed.map((f) => f.id)).toEqual(['lost']);
+			const retried = await pass({ transactions: [b, op('c', 12, '-20', '830')] });
+			expect(retried.failed).toEqual([]);
+
+			expect(cash('lost')).toBe(830);
+			expect(ids('lost').sort()).toEqual(['a', 'adj-1', 'b', 'c', 'opening']);
+		});
+
+		/** The book the account's state file holds. */
+		const book = (key: string) => new State(join(dir, `${key}.json`)).books[key];
+		/** The warnings about one account, from here on. */
+		const warnings = (key: string) => {
+			const warn = spyOn(log, 'warn');
+			return () => {
+				const own = warn.mock.calls.map(([m]) => m).filter((m) => m.startsWith(`${key}:`));
+				warn.mockRestore();
+				return own;
+			};
+		};
+
+		test('a difference that grew after a lost answer is adjusted in full', async () => {
+			const pass = account('grown');
+			const b = op('b', 11, '0', '850');
+			await pass({ transactions: [op('a', 10, '-100', '900')] });
+			wf.loseAnswerOnce();
+			const failed = await pass({ transactions: [b] });
+			expect(failed.failed.map((f) => f.id)).toEqual(['grown']);
+			const said = warnings('grown');
+			const retried = await pass({ transactions: [b, op('c', 12, '-20', '820')] });
+			expect(retried.failed).toEqual([]);
+
+			expect(cash('grown')).toBe(820);
+			expect(records('grown').map((x) => [x.sourceRecordId, x.amount])).toEqual([
+				['opening', '1000'],
+				['a', '100'],
+				['b', '0'],
+				['adj-1', '50'],
+				['c', '20'],
+				['adj-2', '10'],
+			]);
+			expect(retried.activities).toBe(2);
+			expect(book('grown')?.balance).toBe('820');
+			// The refused batch wrote nothing, so only the adjustment that was written is announced.
+			expect(said()).toEqual([
+				'grown: 4 record(s) already in Wealthfolio, balance recalculated from them',
+				'grown: balance drift -10 UAH, adding an adjustment for review',
+			]);
+		});
+
+		test('an operation that comes back after its id was dropped changes nothing', async () => {
+			const pass = account('returned');
+			const gone = op('gone', 10, '-100', '900');
+			const recent = op('recent', 11, '-50', '850');
+			await pass({ transactions: [gone] });
+			setSystemTime(daysFromNow(121));
+			await pass({ transactions: [recent] });
+			setSystemTime(daysFromNow(122));
+			const summary = await pass({ transactions: [gone, recent] });
+			expect(summary.failed).toEqual([]);
+
+			expect(cash('returned')).toBe(850);
+			expect(ids('returned')).toEqual(['opening', 'gone', 'recent']);
+			expect(summary.activities).toBe(0);
+			expect(book('returned')?.balance).toBe('850');
+		});
+
+		test('a lost state.json does not reuse the number of an adjustment', async () => {
+			const pass = account('renumber');
+			await pass({ transactions: [], currentBalance: '100' });
+			await pass({ transactions: [], currentBalance: '50' });
+			rmSync(join(dir, 'renumber.json'));
+			const summary = await pass({ transactions: [], currentBalance: '30' });
+			expect(summary.failed).toEqual([]);
+
+			expect(cash('renumber')).toBe(30);
+			expect(ids('renumber')).toEqual(['opening', 'adj-1', 'adj-2']);
+		});
+
+		test('a lost state.json does not book the opening balance twice', async () => {
+			const pass = account('zero');
+			// The opening balance is zero here, so no record holds it.
+			await pass({ transactions: [op('a', 10, '100', '100')] });
+			rmSync(join(dir, 'zero.json'));
+			const summary = await pass({ transactions: [op('b', 11, '-20', '80')] });
+			expect(summary.failed).toEqual([]);
+
+			expect(cash('zero')).toBe(80);
+			expect(ids('zero')).toEqual(['a', 'b']);
+		});
+
+		test('a new account asks Wealthfolio once', async () => {
+			const pass = account('asks');
+			const searches = async (currentBalance: string) => {
+				const from = wf.calls.length;
+				const said = warnings('asks');
+				const summary = await pass({ transactions: [], currentBalance });
+				expect(summary.failed).toEqual([]);
+				expect(said()).toEqual([]);
+				return wf.calls.slice(from).filter((c) => c.path === '/api/v1/activities/search').length;
+			};
+
+			expect(await searches('70')).toBe(1);
+			expect(await searches('70')).toBe(0);
+		});
+
+		test('a refusal keeps the old book: an operation deleted by hand stays deleted', async () => {
+			const pass = account('deleted');
+			const seen = [op('x', 10, '-100', '900'), op('y', 11, '-50', '850')];
+			await pass({ transactions: seen });
+			wf.db.activities.splice(
+				wf.db.activities.findIndex((r) => r.idempotencyKey === 'wfsync:deleted:x'),
+				1,
+			);
+			seen.push(op('z', 12, '-20', '830'));
+			wf.loseAnswerOnce();
+			await pass({ transactions: seen });
+			const summary = await pass({ transactions: seen });
+			expect(summary.failed).toEqual([]);
+
+			expect(ids('deleted')).toEqual(['opening', 'y', 'z', 'adj-1']);
+			expect(cash('deleted')).toBe(830);
+		});
+
+		test('a refusal that leaves nothing to write still stores the book', async () => {
+			const pass = account('nothing');
+			await pass({ transactions: [], currentBalance: '100' });
+			wf.loseAnswerOnce();
+			await pass({ transactions: [], currentBalance: '50' });
+			const summary = await pass({ transactions: [], currentBalance: '50' });
+			expect(summary.failed).toEqual([]);
+
+			expect(summary.activities).toBe(0);
+			expect(book('nothing')).toMatchObject({ balance: '50', nextAdjustment: 2 });
+		});
+
+		test('a second refusal in a row fails the connector', async () => {
+			const pass = account('refused');
+			// The key is taken by a record of another account, so reading this one does not show it.
+			wf.db.activities.push({ accountId: 'elsewhere', idempotencyKey: 'wfsync:refused:a' });
+			const summary = await pass({ transactions: [op('a', 10, '-100', '900')] });
+
+			expect(summary.failed.map((f) => f.id)).toEqual(['refused']);
+			expect(summary.failed[0]?.error).toContain('Duplicate activity detected');
+			expect(book('refused')).toBeUndefined();
+			expect(summary.activities).toBe(0);
 		});
 	});
 });

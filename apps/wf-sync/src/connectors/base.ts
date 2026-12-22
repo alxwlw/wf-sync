@@ -36,9 +36,16 @@ import type { Logger } from '../log.ts';
 import type { AccountData, SpendingRule } from '../models.ts';
 
 export interface ConnectorContext {
-	/** Persistent object private to this connector; saved after every run. */
+	/**
+	 * Persistent object private to this connector. `run` and `daemon` save it after every pass of
+	 * this connector, failed ones included; `check` and `dry-run` do not save it by themselves.
+	 */
 	state: Record<string, unknown>;
 	log: Logger;
+	/**
+	 * Saves at once, under every command. For what must not be lost: a token the connector rotates,
+	 * or a value that has to survive a restart in the middle of a pass.
+	 */
 	saveState: () => void;
 }
 
@@ -86,7 +93,7 @@ export abstract class Connector {
 		return requestJson<T>(url, opts);
 	}
 
-	/** Called once to validate credentials/config without writing anything. */
+	/** Called once to validate credentials/config; nothing goes to Wealthfolio. */
 	async check(): Promise<string> {
 		const accounts = await this.fetch();
 		return `${accounts.length} account(s): ${accounts.map((a) => a.name).join(', ')}`;

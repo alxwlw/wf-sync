@@ -1,9 +1,11 @@
 /** Thin client for the Wealthfolio self-hosted REST API (/api/v1). */
 
+import type { Entry, HeldEntry } from './book.ts';
+import { abs, type Dec, neg, sign } from './decimal.ts';
 import { HttpError, request } from './http.ts';
 import { arr, path, str } from './json.ts';
 import type { Logger } from './log.ts';
-import type { SpendingRule } from './models.ts';
+import type { AccountData, SpendingRule } from './models.ts';
 
 export interface WfAccount {
 	id: string;
@@ -53,6 +55,79 @@ export interface SnapshotHolding {
 }
 
 export const PROVIDER = 'WF_SYNC';
+
+const SEARCH_PAGE_SIZE = 500;
+const SEARCH_PAGES = 200;
+
+const CASH_IN = new Set(['CREDIT', 'DEPOSIT', 'TRANSFER_IN', 'INTEREST', 'DIVIDEND']);
+const CASH_OUT = new Set(['WITHDRAWAL', 'TRANSFER_OUT', 'FEE', 'TAX']);
+
+/** The signed amount by which a stored activity moves cash: only a POSTED one of these types does. */
+function cashEffect(activity: unknown): Dec {
+	if (str(path(activity, 'status')) !== 'POSTED') return '0';
+	const type = str(path(activity, 'activityType')) ?? '';
+	const amount = abs(str(path(activity, 'amount')) ?? '0');
+	if (CASH_IN.has(type)) return amount;
+	return CASH_OUT.has(type) ? neg(amount) : '0';
+}
+
+/**
+ * A book entry as a Wealthfolio activity. Only some Wealthfolio types move cash (ADJUSTMENT does
+ * not), so an opening balance or an adjustment is:
+ *  - positive → CREDIT (no subtype): ignored by spending analytics;
+ *  - negative opening balance → TRANSFER_OUT: money that left before the history window;
+ *  - negative adjustment → WITHDRAWAL flagged for review: most likely a real expense the
+ *    statement didn't show (e.g. a hold settled for a different amount).
+ */
+export function toActivity(
+	accountId: string,
+	account: Pick<AccountData, 'key' | 'currency'>,
+	entry: Entry,
+): NewWfActivity {
+	const record = (id: string) => ({
+		accountId,
+		sourceSystem: PROVIDER,
+		sourceRecordId: id,
+		idempotencyKey: `wfsync:${account.key}:${id}`,
+		status: 'POSTED',
+	});
+
+	if (entry.kind === 'operation') {
+		const t = entry.operation;
+		const transfer = Boolean(t.metadata?.transfer);
+		const inflow = sign(t.amount) > 0;
+		return {
+			...record(t.id),
+			activityType: transfer
+				? inflow
+					? 'TRANSFER_IN'
+					: 'TRANSFER_OUT'
+				: inflow
+					? 'DEPOSIT'
+					: 'WITHDRAWAL',
+			activityDate: t.time.toISOString(),
+			amount: abs(t.amount),
+			currency: t.currency || account.currency,
+			notes: t.description || undefined,
+			metadata: t.metadata ? JSON.stringify(t.metadata) : undefined,
+			sourceGroupId:
+				typeof t.metadata?.transferGroup === 'string' ? t.metadata.transferGroup : undefined,
+		};
+	}
+
+	const positive = sign(entry.amount) > 0;
+	const opening = entry.kind === 'opening';
+	return {
+		...record(entry.id),
+		activityType: positive ? 'CREDIT' : opening ? 'TRANSFER_OUT' : 'WITHDRAWAL',
+		activityDate: entry.time.toISOString(),
+		amount: abs(entry.amount),
+		currency: account.currency,
+		notes: opening ? 'Opening balance (wf-sync)' : 'Balance adjustment (wf-sync)',
+		needsReview: !opening,
+		sourceGroupId: !positive && opening ? `wfsync:opening:${account.key}` : undefined,
+	};
+}
 
 export class WealthfolioClient {
 	private token?: string;
@@ -294,22 +369,29 @@ export class WealthfolioClient {
 		return arr(path(res, 'created')).length;
 	}
 
-	/** Idempotency keys of every activity already stored for an account. */
-	async existingIdempotencyKeys(accountId: string): Promise<Set<string>> {
-		const keys = new Set<string>();
-		for (let page = 0; page < 200; page++) {
+	/**
+	 * What wf-sync has written to an account before, as Wealthfolio has it now. All of it or an
+	 * error: the amounts add up to a balance.
+	 */
+	async heldEntries(accountId: string, accountKey: string): Promise<HeldEntry[]> {
+		const prefix = `wfsync:${accountKey}:`;
+		const held: HeldEntry[] = [];
+		for (let page = 0; page < SEARCH_PAGES; page++) {
 			const res = await this.call<unknown>('POST', '/activities/search', {
 				page,
-				pageSize: 500,
+				pageSize: SEARCH_PAGE_SIZE,
 				accountIdFilter: accountId,
 			});
 			const rows = arr(path(res, 'data'));
 			for (const r of rows) {
 				const key = str(path(r, 'idempotencyKey'));
-				if (key) keys.add(key);
+				if (key?.startsWith(prefix))
+					held.push({ id: key.slice(prefix.length), amount: cashEffect(r) });
 			}
-			if (rows.length < 500) break;
+			if (rows.length < SEARCH_PAGE_SIZE) return held;
 		}
-		return keys;
+		throw new Error(
+			`${accountKey}: more than ${SEARCH_PAGES * SEARCH_PAGE_SIZE} records in Wealthfolio, not all of them were read`,
+		);
 	}
 }

@@ -30,7 +30,7 @@ cp config.example.yaml config.yaml
 # .env: WF_PASSWORD, its argon2id hash WF_AUTH_PASSWORD_HASH, WF_SECRET_KEY (commands are in the file)
 # config.yaml: keep the connectors you use, fill in wallet addresses
 docker compose run --rm wf-sync check     # Wealthfolio login + every connector
-docker compose run --rm wf-sync dry-run   # what would be written, nothing is written
+docker compose run --rm wf-sync dry-run   # what would be written, nothing goes to Wealthfolio
 docker compose up -d                      # Wealthfolio + a sync every interval_minutes
 ```
 
@@ -77,7 +77,7 @@ cd apps/wf-sync
 bun src/cli.ts check
 bun src/cli.ts run                # one pass; exit code 2 if a connector failed
 bun src/cli.ts daemon             # a pass every interval_minutes
-bun src/cli.ts dry-run            # fetch and print, write nothing
+bun src/cli.ts dry-run            # what would be written, nothing goes to Wealthfolio
 bun src/cli.ts report Infra       # a top-level category per subcategory and month, as charged
 ```
 
@@ -103,6 +103,33 @@ bun src/cli.ts report Infra       # a top-level category per subcategory and mon
 
 Restrict keys to the server's IP wherever the exchange allows it.
 
+## The state file
+
+`state_file` holds what wf-sync remembers between runs. A version that changes its layout converts the file
+on its first save and keeps the old one beside it under the same name plus `.v1` (`state.json.v1`). The first
+save can also come from `check` or `dry-run`, because the Monobank connector notes the time of each request
+in this file. The copy comes from the first conversion; a later one does not refresh it. From this version on,
+a file written by a newer version is refused: wf-sync does not start.
+
+To go back to an older image, with the Docker Compose setup above:
+
+1. Stop wf-sync: `docker compose stop wf-sync`.
+2. Print the time of `state.json.v1`. It is in UTC, so convert it to the time zone you see in Wealthfolio:
+   `docker compose run --rm --entrypoint sh wf-sync -c 'date -u -r data/state.json.v1'`
+3. In Wealthfolio, delete every record with the note `Balance adjustment (wf-sync)` dated after that time,
+   whichever version wrote it. Keep all other records. If in doubt about one, keep it: step 6 finds one too
+   many, but the older image may never write a missing one again.
+4. Put the old file back. Do not skip this: older images do not refuse the converted file, they just find no
+   saved balances in it.
+   `docker compose run --rm --entrypoint sh wf-sync -c 'cp data/state.json.v1 data/state.json'`
+5. Start the older image and wait for the end of its first run: `Done:` in the log, with no `failed` after it.
+6. Compare the balance of each Transactions account (a Monobank card, say) with your bank's, without the credit
+   limit. If they differ:
+   - An adjustment took out exactly what is missing, or added exactly what is too much: it probably counts
+     twice. Delete one such record.
+   - Otherwise add the difference by hand: a withdrawal if Wealthfolio shows too much, a deposit if too little.
+     If a later upgrade leaves the balance off by this amount, delete the record you added.
+
 ## How a run works
 
 1. Every connector reports the current state of its accounts. One failing connector is logged; the others
@@ -115,12 +142,17 @@ Restrict keys to the server's IP wherever the exchange allows it.
 4. Holdings accounts get today's snapshot (one per day, updated in place); one coin is one asset across
    all accounts.
 5. Transactions accounts get only new operations, deduplicated by operation id and `idempotencyKey`.
-   After a lost `state.json` or a crash mid-write, operations already in Wealthfolio are skipped, not
-   duplicated; the Monobank cursor moves only after a successful write. An id is remembered while the
-   source keeps returning the operation and for at least 120 days after the last such run. An operation
-   that comes back after its id was dropped is not written again, but its amount is added to the balance
-   again, and the next check against the source's balance writes a false adjustment of the opposite sign,
-   flagged _needs review_: delete that adjustment, not the operation.
+   The Monobank cursor moves only after a successful write. An id is remembered while the source keeps
+   returning the operation and for at least 120 days after the last such run; an operation that comes back
+   later is not written a second time while its record is still in Wealthfolio, and leaves the balance as it
+   is. wf-sync reads its records back and recalculates the balance from them only when Wealthfolio refuses a
+   record it already has, or when wf-sync has no saved balance for the account (a lost `state.json`, say).
+   Whatever then differs from the source's balance, your own changes and deletions included, becomes an
+   adjustment flagged _needs review_. Two cases differ for an operation whose record you deleted. After a
+   lost `state.json` it is written again if the source still returns it. With `state.json` kept, if the
+   source returns it after wf-sync forgot its id (the 120 days), it is written again, usually together with
+   an adjustment of the opposite amount: if Wealthfolio is then off the source by that amount, delete that
+   adjustment.
 
 ### Prices
 
@@ -236,6 +268,8 @@ Monobank, DefiLlama, Wealthfolio). The engine was also checked against a locally
 src/
   cli.ts            run / daemon / dry-run / check
   engine.ts         one sync pass
+  book.ts           what to write and what the balance becomes
+  state.ts          the state file
   wealthfolio.ts    Wealthfolio REST client
   pricing.ts        prices: stablecoins → the source's own → DefiLlama → exchange tickers
   connectors/       binance/okx/kraken/whitebit (ccxt), zerion, tron, bitcoin, monobank, manual

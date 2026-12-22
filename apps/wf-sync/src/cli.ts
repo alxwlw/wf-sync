@@ -4,7 +4,7 @@
  *
  *   wf-sync run      [--config config.yaml]   one sync, then exit
  *   wf-sync daemon   [--config config.yaml]   sync every interval_minutes
- *   wf-sync dry-run  [--config config.yaml]   fetch & print, write nothing
+ *   wf-sync dry-run  [--config config.yaml]   what would be written, nothing goes to Wealthfolio
  *   wf-sync check    [--config config.yaml]   test each connector and the Wealthfolio login
  *   wf-sync report <category>                 what a top-level category cost, per subcategory and month
  */
@@ -131,7 +131,6 @@ async function main(): Promise<number> {
 				log.error(`[${c.id}] ${errorMessage(e)}`);
 			}
 		}
-		state.save();
 		return failed ? 2 : 0;
 	}
 }
