@@ -22,7 +22,8 @@ import { fakeWealthfolio } from './wealthfolio-server.ts';
 describe('requests to Wealthfolio', () => {
 	const wf = fakeWealthfolio();
 	const dir = mkdtempSync(join(tmpdir(), 'wfsync-requests-'));
-	const config = makeConfig(wf.url, dir);
+	// Not the currency of the fixtures: the request below has to take it from here.
+	const config = { ...makeConfig(wf.url, dir), baseCurrency: 'EUR' };
 
 	beforeAll(() => {
 		setSystemTime(NOW);
@@ -63,7 +64,7 @@ describe('requests to Wealthfolio', () => {
 
 		const exchange = new StaticConnector('ex', 'x', undefined, {}, ctx(state.connector('ex')));
 		const holdings = new HoldingsSnapshot();
-		holdings.addPosition({ symbol: 'BTC', quantity: '0.5', priceUsd: 100000 });
+		holdings.addPosition({ symbol: 'BTC', name: 'Bitcoin', quantity: '0.5', priceUsd: 100000 });
 		holdings.addPosition({ symbol: 'OBSCURE', quantity: '10', priceUsd: 2 });
 		holdings.addPosition({ symbol: 'USDT', quantity: '100' });
 		holdings.addCash('EUR', '50');
@@ -129,7 +130,7 @@ describe('requests to Wealthfolio', () => {
 			{ method: 'GET', path: '/api/v1/auth/status', body: undefined },
 			{ method: 'POST', path: '/api/v1/auth/login', body: { password: 'pw' } },
 			{ method: 'GET', path: '/api/v1/settings', body: undefined },
-			{ method: 'PUT', path: '/api/v1/settings', body: { baseCurrency: 'USD' } },
+			{ method: 'PUT', path: '/api/v1/settings', body: { baseCurrency: 'EUR' } },
 			{
 				method: 'POST',
 				path: '/api/v1/market-data/quotes/latest',
@@ -163,7 +164,7 @@ describe('requests to Wealthfolio', () => {
 				path: '/api/v1/assets',
 				body: {
 					kind: 'INVESTMENT',
-					name: 'BTC',
+					name: 'Bitcoin',
 					displayCode: 'BTC',
 					isActive: true,
 					quoteMode: 'MARKET',

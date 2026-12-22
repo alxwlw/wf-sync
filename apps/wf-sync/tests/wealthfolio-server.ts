@@ -30,6 +30,7 @@ export function fakeWealthfolio() {
 	/** Set → the next bulk write holding a key with this prefix fails. */
 	let failNextBulk: string | undefined;
 	let failSpending = false;
+	let failSettings = false;
 	let loseNextAnswer = false;
 	const server = mockServer(async (req, url) => {
 		const p = url.pathname.replace('/api/v1', '');
@@ -47,6 +48,12 @@ export function fakeWealthfolio() {
 		if (req.headers.get('authorization') !== 'Bearer tok123')
 			return json({ error: 'unauthorized' }, 401);
 		const body = req.method === 'GET' ? undefined : await req.json().catch(() => undefined);
+		// A short retry-after: the client retries a 5xx, after a second or more without it.
+		if (p === '/settings' && failSettings)
+			return new Response('{"message":"database is locked"}', {
+				status: 500,
+				headers: { 'retry-after': '0.01' },
+			});
 		if (p === '/settings' && req.method === 'GET') return json(db.settings);
 		if (p === '/settings' && req.method === 'PUT') {
 			Object.assign(db.settings, body);
@@ -132,5 +139,6 @@ export function fakeWealthfolio() {
 		/** The next bulk write is stored, but its answer never arrives. */
 		loseAnswerOnce: () => (loseNextAnswer = true),
 		failSpending: (fail: boolean) => (failSpending = fail),
+		failSettings: (fail: boolean) => (failSettings = fail),
 	};
 }
