@@ -116,7 +116,9 @@ Restrict keys to the server's IP wherever the exchange allows it.
    all accounts.
 5. Transactions accounts get only new operations, deduplicated by operation id and `idempotencyKey`.
    After a lost `state.json` or a crash mid-write, operations already in Wealthfolio are skipped, not
-   duplicated; the Monobank cursor moves only after a successful write.
+   duplicated; the Monobank cursor moves only after a successful write. An id is remembered while the
+   source keeps returning the operation and for 120 days after the last such run; an operation that comes
+   back after a longer break is counted a second time.
 
 ### Prices
 

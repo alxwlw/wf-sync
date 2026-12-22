@@ -7,6 +7,7 @@
  *                         balance snapshot (positions + cash).
  *  - `transactions` set → TRANSACTIONS tracking mode; new cash operations are
  *                         imported once, deduplicated by CashTransaction.id.
+ *                         Returning an operation again, any number of times, is fine.
  */
 
 import { add, type Dec } from './decimal.ts';
@@ -57,7 +58,11 @@ export class HoldingsSnapshot {
 }
 
 export interface CashTransaction {
-	/** Stable unique id from the source — used for deduplication. */
+	/**
+	 * Stable unique id from the source — used for deduplication. It is remembered while the
+	 * source keeps returning the operation and for 120 days after the last such pass; an
+	 * operation that comes back after a longer break is counted a second time.
+	 */
 	id: string;
 	time: Date;
 	/** Signed amount in the account currency, major units. */

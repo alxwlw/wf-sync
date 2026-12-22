@@ -37,6 +37,7 @@ export interface RunSummary {
 
 const DAY_MS = 86_400_000;
 const STALE_QUOTE_DAYS = 4;
+/** An operation id is kept this long after the last pass in which the source returned it. */
 const KEEP_IDS_DAYS = 120;
 
 export interface BuiltConnectors {
@@ -457,7 +458,8 @@ export class SyncEngine {
 
 		const written = creates.length ? await this.writeActivities(accountId, creates) : 0;
 		const now = Date.now();
-		for (const t of fresh) book.ids[t.id] = Math.floor(t.time.getTime() / 1000);
+		// Every returned operation is stamped, not only the new ones: the term runs from the last return.
+		for (const t of txns) book.ids[t.id] = Math.floor(now / 1000);
 		book.ids = Object.fromEntries(
 			Object.entries(book.ids).filter(([, ts]) => now - ts * 1000 <= KEEP_IDS_DAYS * DAY_MS),
 		);
