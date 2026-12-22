@@ -1,128 +1,223 @@
 /**
- * USD prices for positions, used for the dust filter and for assets Wealthfolio
- * can't price itself (MANUAL quote mode).
+ * The price rules. What each holdings snapshot is worth: USD prices for its positions, then
+ * stablecoins and dust. The prices also serve assets Wealthfolio can't price itself (MANUAL quote
+ * mode), and come in through `PriceSource`. Which assets those are, and when a market quote is
+ * missing or stale, is decided here too.
  *
  * Order: USD stablecoins = 1 → the source's own price → DefiLlama by coin id / contract
- * → public exchange tickers (no API key) on the holding's own exchange, then others.
+ * → public exchange tickers on the holding's own exchange, then others.
  */
 
-import ccxt, { type Exchange, type Ticker, type Tickers } from 'ccxt';
-
-import { requestJson } from './http.ts';
-import { errorMessage, num, obj, path } from './json.ts';
-import type { Logger } from './log.ts';
-import type { Position } from './models.ts';
+import type { Config } from './config.ts';
+import { type Dec, isZero, toNumber } from './decimal.ts';
+import { HoldingsSnapshot, type Position, type QuoteMode } from './models.ts';
+import type { AssetState } from './state.ts';
 import { isUsdStable } from './symbols.ts';
 
-export interface Price {
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+/** A new MARKET asset gets this long to receive its first market quote. */
+export const FIRST_QUOTE_WAIT_MS = 6 * HOUR_MS;
+/** A market quote older than this is reported. The asset stays with Wealthfolio: a provider outage is not a reason to switch. */
+export const STALE_QUOTE_MS = 4 * DAY_MS;
+
+/** USD prices as the outside world gives them. Neither call fails: what could not be read is logged and left out. */
+export interface PriceSource {
+	/** By DefiLlama coin id: "coingecko:bitcoin", "ethereum:0xa0b8…". */
+	coins(ids: string[]): Promise<Map<string, CoinPrice>>;
+	/** Last prices on one exchange by pair, "BTC/USDT". Empty for an exchange it does not know. */
+	tickers(exchange: string): Promise<Map<string, number>>;
+}
+
+export interface CoinPrice {
 	usd: number;
-	source: string;
+	/** 0…1. Absent when DefiLlama does not say; such a price is trusted. */
 	confidence?: number;
 }
 
-const LLAMA = 'https://coins.llama.fi/prices/current';
+export type PricingRules = Pick<Config, 'minValueUsd' | 'stablecoinsAsCash' | 'pricing'>;
 
-export class PriceOracle {
-	private tickers = new Map<string, Promise<Tickers | null>>();
-	private llamaCache = new Map<string, Price | null>();
+export interface ValuedSnapshot {
+	holdings: HoldingsSnapshot;
+	/** USD cash and priced positions; other currencies are not converted. */
+	totalUsd: number;
+	dust: { symbol: string; quantity: Dec; usd: number }[];
+	/** Symbols kept without a price. */
+	unpriced: string[];
+}
 
-	constructor(
-		private readonly exchanges: string[],
-		private readonly log: Logger,
-	) {}
+export interface Valuation {
+	/** In the order given. */
+	snapshots: ValuedSnapshot[];
+	/** Symbol → USD: the first price found for it. Dust sets no price. */
+	prices: Map<string, number>;
+}
 
-	async priceAll(positions: Position[]): Promise<Map<Position, Price>> {
-		const out = new Map<Position, Price>();
-		const refs = [
-			...new Set(positions.map((p) => p.priceRef).filter((r): r is string => Boolean(r))),
-		];
-		await this.loadLlama(refs);
+/** What each account holds once stablecoins, dust and prices are settled. The snapshots passed in are not changed. */
+export async function valueHoldings(
+	snapshots: HoldingsSnapshot[],
+	source: PriceSource,
+	rules: PricingRules,
+): Promise<Valuation> {
+	const positions = snapshots.flatMap((s) => s.positions);
+	const found = await priceAll(positions, source, rules.pricing.exchanges);
+	const prices = new Map<string, number>(); // normalized symbol → usd
+	const valued = snapshots.map((s): ValuedSnapshot => {
+		const account = normalize(s, found, prices, rules);
+		// Counted now, with the prices known by this account.
+		return { ...account, totalUsd: valueUsd(account.holdings, prices) };
+	});
+	return { snapshots: valued, prices };
+}
 
-		for (const p of positions) {
-			if (isUsdStable(p.symbol)) {
-				out.set(p, { usd: 1, source: 'stable' });
-				continue;
-			}
-			if (p.priceUsd) {
-				out.set(p, { usd: p.priceUsd, source: 'connector' });
-				continue;
-			}
-			const llama = p.priceRef ? this.llamaCache.get(p.priceRef) : undefined;
-			if (llama && (llama.confidence ?? 1) >= 0.9) {
-				out.set(p, llama);
-				continue;
-			}
-			const fromEx = await this.fromExchanges(p.symbol, p.priceExchange);
-			if (fromEx) out.set(p, fromEx);
-		}
-		return out;
-	}
+export function newAssetMode(symbol: string, rules: PricingRules): QuoteMode {
+	return isListedManual(symbol, rules) ? 'MANUAL' : 'MARKET';
+}
 
-	private async loadLlama(refs: string[]): Promise<void> {
-		const missing = refs.filter((r) => !this.llamaCache.has(r));
-		for (let i = 0; i < missing.length; i += 80) {
-			const chunk = missing.slice(i, i + 80);
-			try {
-				const res = await requestJson(
-					`${process.env.WF_SYNC_LLAMA_URL ?? LLAMA}/${chunk.join(',')}?searchWidth=6h`,
-				);
-				const coins = obj(path(res, 'coins'));
-				for (const ref of chunk) {
-					const c = coins[ref] ?? coins[ref.toLowerCase()];
-					const usd = num(path(c, 'price'));
-					this.llamaCache.set(
-						ref,
-						usd === undefined
-							? null
-							: {
-									usd,
-									source: 'defillama',
-									confidence: num(path(c, 'confidence')),
-								},
-					);
-				}
-			} catch (e) {
-				this.log.warn(`DefiLlama price lookup failed: ${errorMessage(e)}`);
-			}
-		}
-	}
+/** MARKET assets the config wants priced by wf-sync, whatever their quotes. */
+export function listedForManual(
+	assets: Record<string, AssetState>,
+	rules: PricingRules,
+): [symbol: string, asset: AssetState][] {
+	return Object.entries(assets).filter(
+		([symbol, a]) => a.mode === 'MARKET' && isListedManual(symbol, rules),
+	);
+}
 
-	private async fromExchanges(symbol: string, preferred?: string): Promise<Price | null> {
-		const order = [
-			...new Set([preferred, ...this.exchanges].filter((x): x is string => Boolean(x))),
-		];
+/** MARKET assets that have waited long enough for a missing quote to mean something. */
+export function awaitingReview(
+	assets: Record<string, AssetState>,
+	rules: PricingRules,
+	now: Date,
+): [symbol: string, asset: AssetState][] {
+	return Object.entries(assets).filter(
+		([symbol, a]) =>
+			a.mode === 'MARKET' &&
+			!isListedManual(symbol, rules) &&
+			now.getTime() - (a.createdAt ?? 0) > FIRST_QUOTE_WAIT_MS,
+	);
+}
+
+function isListedManual(symbol: string, rules: PricingRules): boolean {
+	return rules.pricing.manualSymbols.includes(symbol);
+}
+
+export type QuoteFinding =
+	| { kind: 'never-quoted'; symbol: string; asset: AssetState }
+	| { kind: 'stale'; symbol: string; last: Date };
+
+export function reviewQuotes(
+	due: [symbol: string, asset: AssetState][],
+	lastQuotes: Map<string, Date>,
+	now: Date,
+): QuoteFinding[] {
+	return due.flatMap(([symbol, asset]): QuoteFinding[] => {
+		const last = lastQuotes.get(asset.id);
+		if (!last) return [{ kind: 'never-quoted', symbol, asset }];
+		// An unreadable time is NaN: never stale.
+		return now.getTime() - last.getTime() > STALE_QUOTE_MS ? [{ kind: 'stale', symbol, last }] : [];
+	});
+}
+
+/** The quotes wf-sync writes itself. */
+export function manualQuotes(
+	prices: Map<string, number>,
+	assets: Record<string, AssetState>,
+): { symbol: string; assetId: string; usd: number }[] {
+	return [...prices].flatMap(([symbol, usd]) => {
+		const asset = assets[symbol];
+		return asset?.mode === 'MANUAL' ? [{ symbol, assetId: asset.id, usd }] : [];
+	});
+}
+
+/** The price of each position that has one. Each exchange is asked at most once, and only when its turn comes. */
+async function priceAll(
+	positions: Position[],
+	source: PriceSource,
+	exchanges: string[],
+): Promise<Map<Position, number>> {
+	const out = new Map<Position, number>();
+	const refs = [
+		...new Set(positions.map((p) => p.priceRef).filter((r): r is string => Boolean(r))),
+	];
+	const coins = refs.length ? await source.coins(refs) : new Map<string, CoinPrice>();
+	const asked = new Map<string, Promise<Map<string, number>>>();
+	const tickers = (id: string) => {
+		let pairs = asked.get(id);
+		if (!pairs) asked.set(id, (pairs = source.tickers(id)));
+		return pairs;
+	};
+
+	const fromExchanges = async (symbol: string, preferred?: string) => {
+		const order = [...new Set([preferred, ...exchanges].filter((x): x is string => Boolean(x)))];
 		for (const id of order) {
-			const tickers = await this.loadTickers(id);
-			if (!tickers) continue;
+			const pairs = await tickers(id);
 			for (const quote of ['USDT', 'USD', 'USDC']) {
-				const t: Ticker | undefined = tickers[`${symbol}/${quote}`];
-				const mid = t?.bid && t.ask ? (t.bid + t.ask) / 2 : undefined;
-				const px = t?.last ?? t?.close ?? mid;
-				if (px && Number.isFinite(px) && px > 0)
-					return { usd: px, source: `${id}:${symbol}/${quote}` };
+				const usd = pairs.get(`${symbol}/${quote}`);
+				if (usd !== undefined) return usd;
 			}
 		}
-		return null;
-	}
+		return undefined;
+	};
 
-	private loadTickers(id: string): Promise<Tickers | null> {
-		let p = this.tickers.get(id);
-		if (!p) {
-			p = (async () => {
-				const exchangeClass = (
-					ccxt as unknown as Record<string, (new (c: object) => Exchange) | undefined>
-				)[id];
-				if (!exchangeClass) return null;
-				try {
-					const ex = new exchangeClass({ enableRateLimit: true, timeout: 30_000 });
-					return await ex.fetchTickers();
-				} catch (e) {
-					this.log.warn(`Public tickers from ${id} unavailable: ${errorMessage(e)}`);
-					return null;
-				}
-			})();
-			this.tickers.set(id, p);
+	for (const p of positions) {
+		if (isUsdStable(p.symbol)) {
+			out.set(p, 1);
+			continue;
 		}
-		return p;
+		if (p.priceUsd) {
+			out.set(p, p.priceUsd);
+			continue;
+		}
+		const coin = p.priceRef ? coins.get(p.priceRef) : undefined;
+		if (coin && (coin.confidence ?? 1) >= 0.9) {
+			out.set(p, coin.usd);
+			continue;
+		}
+		const usd = await fromExchanges(p.symbol, p.priceExchange);
+		if (usd !== undefined) out.set(p, usd);
 	}
+	return out;
+}
+
+/** Stablecoins → USD cash (optional), drop dust. Adds the prices of the positions kept to `prices`. */
+function normalize(
+	src: HoldingsSnapshot,
+	found: Map<Position, number>,
+	prices: Map<string, number>,
+	rules: PricingRules,
+): Omit<ValuedSnapshot, 'totalUsd'> {
+	const holdings = new HoldingsSnapshot();
+	const dust: ValuedSnapshot['dust'] = [];
+	const unpriced: string[] = [];
+	for (const [ccy, amt] of Object.entries(src.cash)) if (!isZero(amt)) holdings.addCash(ccy, amt);
+
+	for (const p of src.positions) {
+		const usd = found.get(p);
+		const symbol = p.symbol.toUpperCase();
+		if (rules.stablecoinsAsCash && isUsdStable(symbol)) {
+			holdings.addCash('USD', p.quantity);
+			continue;
+		}
+		const value = usd !== undefined ? toNumber(p.quantity) * usd : undefined;
+		if (value !== undefined && value < rules.minValueUsd) {
+			dust.push({ symbol, quantity: p.quantity, usd: value });
+			continue;
+		}
+		if (usd === undefined) {
+			unpriced.push(symbol);
+		} else if (!prices.has(symbol)) {
+			prices.set(symbol, usd);
+		}
+		holdings.addPosition({ ...p, symbol });
+	}
+	return { holdings, dust, unpriced };
+}
+
+/** USD value of a snapshot: USD cash + priced positions (other fiat isn't converted). */
+function valueUsd(snap: HoldingsSnapshot, prices: Map<string, number>): number {
+	let total = toNumber(snap.cash.USD ?? '0');
+	for (const p of snap.positions) total += toNumber(p.quantity) * (prices.get(p.symbol) ?? 0);
+	return total;
 }

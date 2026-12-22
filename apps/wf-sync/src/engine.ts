@@ -1,5 +1,5 @@
 /**
- * One sync run: fetch every connector → normalize & price → write to Wealthfolio.
+ * One sync run: fetch every connector → value the holdings → write to Wealthfolio.
  *
  * A failing connector is logged and skipped; the others still sync.
  */
@@ -7,19 +7,21 @@
 import { type Book, type Entry, restore, settle } from './book.ts';
 import type { Config } from './config.ts';
 import { type Connector, resolveConnector } from './connectors/base.ts';
-import { type Dec, isZero, toNumber } from './decimal.ts';
+import type { Dec } from './decimal.ts';
 import { errorMessage } from './json.ts';
 import type { Logger } from './log.ts';
+import { type AccountData, trackingMode } from './models.ts';
 import {
-	type AccountData,
-	HoldingsSnapshot,
-	type Position,
-	type QuoteMode,
-	trackingMode,
-} from './models.ts';
-import { type Price, PriceOracle } from './pricing.ts';
+	awaitingReview,
+	listedForManual,
+	manualQuotes,
+	newAssetMode,
+	type PriceSource,
+	reviewQuotes,
+	type ValuedSnapshot,
+	valueHoldings,
+} from './pricing.ts';
 import type { AssetState, State } from './state.ts';
-import { isUsdStable } from './symbols.ts';
 import {
 	AlreadyRecorded,
 	type StoredAccount,
@@ -35,9 +37,6 @@ export interface RunSummary {
 	activities: number;
 	totalUsd: number;
 }
-
-const DAY_MS = 86_400_000;
-const STALE_QUOTE_DAYS = 4;
 
 /**
  * Plugins are loaded without a type check, so one can return an account of both kinds, and its
@@ -86,7 +85,6 @@ export async function buildConnectors(
 }
 
 export class SyncEngine {
-	private oracle: PriceOracle;
 	private wfAccounts?: StoredAccount[];
 	private wfAssets?: StoredAsset[];
 
@@ -94,10 +92,9 @@ export class SyncEngine {
 		private readonly config: Config,
 		private readonly state: State,
 		private readonly wf: Wealthfolio,
+		private readonly prices: PriceSource,
 		private readonly log: Logger,
-	) {
-		this.oracle = new PriceOracle(config.pricing.exchanges, log.child('prices'));
-	}
+	) {}
 
 	async run(connectors: Connector[], opts: { dryRun?: boolean } = {}): Promise<RunSummary> {
 		const summary: RunSummary = { ok: [], failed: [], accounts: 0, activities: 0, totalUsd: 0 };
@@ -125,18 +122,21 @@ export class SyncEngine {
 			}
 		}
 
-		// 2. normalize + price every holdings snapshot together (one DefiLlama batch)
-		const allPositions = fetched.flatMap((f) =>
-			f.accounts.flatMap((a) => a.holdings?.positions ?? []),
+		// 2. value every holdings snapshot together (one `coins` call per pass)
+		const snapshots = fetched.flatMap((f) =>
+			f.accounts.flatMap((a) => (a.holdings ? [a.holdings] : [])),
 		);
-		const prices = await this.oracle.priceAll(allPositions);
-		const symbolPrices = new Map<string, number>(); // normalized symbol → usd
+		const valuation = await valueHoldings(snapshots, this.prices, this.config);
+		let next = 0;
 		for (const f of fetched) {
-			for (const a of f.accounts) {
-				if (!a.holdings) continue;
-				a.holdings = this.normalize(a, prices, symbolPrices);
-				summary.totalUsd += valueUsd(a.holdings, symbolPrices);
-			}
+			// New objects: what a connector returned stays as it was.
+			f.accounts = f.accounts.map((a) => {
+				if (!a.holdings) return a;
+				const valued = valuation.snapshots[next++]!;
+				this.logLeftOut(a.name, valued, valuation.prices);
+				summary.totalUsd += valued.totalUsd;
+				return { ...a, holdings: valued.holdings };
+			});
 		}
 
 		if (opts.dryRun) {
@@ -183,11 +183,9 @@ export class SyncEngine {
 		}
 
 		// 4. prices: push our quotes for MANUAL assets, ask Wealthfolio to refresh MARKET ones
-		for (const [symbol, usd] of symbolPrices) {
-			const asset = this.state.assets[symbol];
-			if (asset?.mode !== 'MANUAL') continue;
+		for (const { symbol, assetId, usd } of manualQuotes(valuation.prices, this.state.assets)) {
 			try {
-				await this.wf.putQuote(asset.id, usd, today);
+				await this.wf.putQuote(assetId, usd, today);
 			} catch (e) {
 				this.log.warn(`Could not save manual quote for ${symbol}: ${errorMessage(e)}`);
 			}
@@ -200,44 +198,6 @@ export class SyncEngine {
 				);
 		}
 		return summary;
-	}
-
-	// ---------------------------------------------------------------------------
-	// normalization
-
-	/** Stablecoins → USD cash (optional), drop dust. */
-	private normalize(
-		a: AccountData,
-		prices: Map<Position, Price>,
-		symbolPrices: Map<string, number>,
-	): HoldingsSnapshot {
-		const src = a.holdings!;
-		const out = new HoldingsSnapshot();
-		for (const [ccy, amt] of Object.entries(src.cash)) if (!isZero(amt)) out.addCash(ccy, amt);
-
-		for (const p of src.positions) {
-			const price = prices.get(p);
-			const symbol = p.symbol.toUpperCase();
-			if (this.config.stablecoinsAsCash && isUsdStable(symbol)) {
-				out.addCash('USD', p.quantity);
-				continue;
-			}
-			const value = price ? toNumber(p.quantity) * price.usd : undefined;
-			if (value !== undefined && value < this.config.minValueUsd) {
-				this.log.debug(`${a.name}: dust ${p.quantity} ${symbol} (~$${value.toFixed(2)}) skipped`);
-				continue;
-			}
-			if (!price) {
-				// Wealthfolio may still price it (Yahoo); otherwise it will show without value.
-				this.log.warn(
-					`${a.name}: no USD price found for ${symbol}; relying on Wealthfolio market data`,
-				);
-			} else if (!symbolPrices.has(symbol)) {
-				symbolPrices.set(symbol, price.usd);
-			}
-			out.addPosition({ ...p, symbol });
-		}
-		return out;
 	}
 
 	// ---------------------------------------------------------------------------
@@ -313,9 +273,7 @@ export class SyncEngine {
 			this.state.assets[symbol] = s;
 			return s;
 		}
-		const mode: QuoteMode = this.config.pricing.manualSymbols.includes(symbol)
-			? 'MANUAL'
-			: 'MARKET';
+		const mode = newAssetMode(symbol, this.config);
 		const created = await this.wf.createAsset(symbol, name, mode);
 		this.wfAssets.push(created);
 		const s: AssetState = { id: created.id, mode, createdAt: Date.now() };
@@ -338,46 +296,58 @@ export class SyncEngine {
 	}
 
 	/**
-	 * MARKET assets Wealthfolio has never managed to price (e.g. a token Yahoo doesn't
-	 * list) are switched to MANUAL so wf-sync's own prices are used. An asset that had
-	 * quotes and merely went stale (provider outage, server down) is left alone.
+	 * MARKET assets listed in `manual_symbols`, and those Wealthfolio has never managed to price
+	 * (e.g. a token Yahoo doesn't list), are switched to MANUAL so wf-sync's own prices are used.
+	 * An asset that had quotes and merely went stale (provider outage, server down) is left alone.
 	 */
 	private async auditMarketAssets(): Promise<void> {
-		const market = Object.entries(this.state.assets).filter(
-			([, a]) => a.mode === 'MARKET' && Date.now() - (a.createdAt ?? 0) > 6 * 3600_000,
-		);
-		if (!market.length) return;
-		let quotes: Map<string, Date>;
-		try {
-			quotes = await this.wf.lastQuotes(market.map(([, a]) => a.id));
-		} catch (e) {
-			this.log.warn(`Could not read latest quotes: ${errorMessage(e)}`);
-			return;
-		}
+		const now = new Date();
 		let switched = false;
-		for (const [symbol, a] of market) {
-			const last = quotes.get(a.id);
-			if (last) {
-				// An unreadable time is NaN: never stale, so toISOString() is not reached with it.
-				if (Date.now() - last.getTime() > STALE_QUOTE_DAYS * DAY_MS) {
-					this.log.warn(
-						`${symbol}: last market quote is from ${last.toISOString()}; check Wealthfolio market data`,
-					);
-				}
-				continue;
+		try {
+			for (const [symbol, asset] of listedForManual(this.state.assets, this.config)) {
+				if (await this.switchToManual(symbol, asset, 'listed in manual_symbols')) switched = true;
 			}
+
+			const due = awaitingReview(this.state.assets, this.config, now);
+			if (!due.length) return;
+			let quotes: Map<string, Date>;
 			try {
-				await this.wf.setQuoteMode(a.id, 'MANUAL');
-				a.mode = 'MANUAL';
-				switched = true;
-				this.log.info(
-					`${symbol}: no market quotes from Wealthfolio providers — switched to wf-sync prices (MANUAL)`,
-				);
+				quotes = await this.wf.lastQuotes(due.map(([, a]) => a.id));
 			} catch (e) {
-				this.log.warn(`${symbol}: could not switch to MANUAL: ${errorMessage(e)}`);
+				this.log.warn(`Could not read latest quotes: ${errorMessage(e)}`);
+				return;
 			}
+			for (const finding of reviewQuotes(due, quotes, now)) {
+				const { symbol } = finding;
+				if (finding.kind === 'stale') {
+					this.log.warn(
+						`${symbol}: last market quote is from ${finding.last.toISOString()}; check Wealthfolio market data`,
+					);
+					continue;
+				}
+				const reason = 'no market quotes from Wealthfolio providers';
+				if (await this.switchToManual(symbol, finding.asset, reason)) switched = true;
+			}
+		} finally {
+			if (switched) this.state.save();
 		}
-		if (switched) this.state.save();
+	}
+
+	/** False when Wealthfolio refused: the asset stays MARKET and the next pass tries again. */
+	private async switchToManual(
+		symbol: string,
+		asset: AssetState,
+		reason: string,
+	): Promise<boolean> {
+		try {
+			await this.wf.setQuoteMode(asset.id, 'MANUAL');
+			asset.mode = 'MANUAL';
+			this.log.info(`${symbol}: ${reason} — switched to wf-sync prices (MANUAL)`);
+			return true;
+		} catch (e) {
+			this.log.warn(`${symbol}: could not switch to MANUAL: ${errorMessage(e)}`);
+			return false;
+		}
 	}
 
 	// ---------------------------------------------------------------------------
@@ -433,6 +403,28 @@ export class SyncEngine {
 		if (entries.length) await this.wf.addEntries(accountId, a, entries);
 	}
 
+	private logLeftOut(
+		account: string,
+		{ dust, unpriced }: ValuedSnapshot,
+		prices: Map<string, number>,
+	): void {
+		for (const { symbol, quantity, usd } of dust) {
+			this.log.debug(`${account}: dust ${quantity} ${symbol} (~$${usd.toFixed(2)}) skipped`);
+		}
+		for (const symbol of unpriced) {
+			// A MARKET asset may still be priced by Wealthfolio (Yahoo). A MANUAL one is quoted with the
+			// price another account gave in this pass, and without one keeps its last quote.
+			const mode = this.state.assets[symbol]?.mode ?? newAssetMode(symbol, this.config);
+			const outlook =
+				mode !== 'MANUAL'
+					? 'relying on Wealthfolio market data'
+					: prices.has(symbol)
+						? 'its quote comes from another account'
+						: 'it is priced by wf-sync, so it gets no new quote';
+			this.log.warn(`${account}: no USD price found for ${symbol}; ${outlook}`);
+		}
+	}
+
 	private printAccount(a: AccountData): void {
 		const mode = trackingMode(a);
 		console.log(`\n■ ${a.name}  [${a.key}]  ${mode} ${a.currency}`);
@@ -452,13 +444,6 @@ export class SyncEngine {
 			}
 		}
 	}
-}
-
-/** USD value of a snapshot: USD cash + priced positions (other fiat isn't converted). */
-export function valueUsd(snap: HoldingsSnapshot, symbolPrices: Map<string, number>): number {
-	let total = toNumber(snap.cash.USD ?? '0');
-	for (const p of snap.positions) total += toNumber(p.quantity) * (symbolPrices.get(p.symbol) ?? 0);
-	return total;
 }
 
 export const isoDate = (d: Date) =>

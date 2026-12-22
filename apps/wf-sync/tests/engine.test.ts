@@ -21,7 +21,7 @@ import type { HoldingsAccount, TransactionsAccount } from '../src/sdk.ts';
 import { State } from '../src/state.ts';
 import {
 	CategorizingConnector,
-	fakeLlama,
+	enginePrices,
 	makeConfig,
 	NOW,
 	StaticConnector,
@@ -35,7 +35,6 @@ const daysFromNow = (days: number) => new Date(NOW.getTime() + days * DAY);
 
 describe('engine', () => {
 	const wf = new MemoryWealthfolio();
-	const llama = fakeLlama();
 	const dir = mkdtempSync(join(tmpdir(), 'wfsync-'));
 	const config = makeConfig(dir);
 	const state = new State(config.stateFile);
@@ -43,12 +42,9 @@ describe('engine', () => {
 
 	beforeAll(() => {
 		setSystemTime(NOW);
-		process.env.WF_SYNC_LLAMA_URL = llama.url;
 	});
 	afterAll(() => {
 		setSystemTime();
-		llama.stop();
-		delete process.env.WF_SYNC_LLAMA_URL;
 		rmSync(dir, { recursive: true, force: true });
 	});
 
@@ -73,7 +69,7 @@ describe('engine', () => {
 			},
 		];
 
-		const engine = new SyncEngine(config, state, wf, log);
+		const engine = new SyncEngine(config, state, wf, enginePrices(), log);
 		const summary = await engine.run([a]);
 		expect(summary.failed).toEqual([]);
 		expect(summary.totalUsd).toBeCloseTo(50000 + 100 + 10000 + 20, 5);
@@ -93,7 +89,7 @@ describe('engine', () => {
 		expect(a.synced).toBe(1);
 
 		// Second run reuses accounts and assets.
-		await new SyncEngine(config, new State(config.stateFile), wf, log).run([a]);
+		await new SyncEngine(config, new State(config.stateFile), wf, enginePrices(), log).run([a]);
 		expect(wf.stored).toHaveLength(2);
 		expect(wf.coins).toHaveLength(2);
 		expect(wf.snapshots).toHaveLength(4);
@@ -122,11 +118,11 @@ describe('engine', () => {
 		];
 		const cfg = { ...config, stateFile: join(dir, 's2.json') };
 		wf.failEntriesOnce();
-		const s1 = await new SyncEngine(cfg, st, wf, log).run([bank]);
+		const s1 = await new SyncEngine(cfg, st, wf, enginePrices(), log).run([bank]);
 		expect(s1.failed.map((f) => f.id)).toEqual(['bank2']);
 		expect(bank.synced).toBe(0);
 
-		await new SyncEngine(cfg, new State(cfg.stateFile), wf, log).run([bank]);
+		await new SyncEngine(cfg, new State(cfg.stateFile), wf, enginePrices(), log).run([bank]);
 		const acts = wf.entries.filter((x) => x.accountKey === 'bank2:card');
 		expect(acts.map((x) => [x.id, x.amount])).toEqual([
 			['opening', '100'],
@@ -169,7 +165,7 @@ describe('engine', () => {
 			];
 			return b;
 		};
-		await new SyncEngine(cfg, new State(cfg.stateFile), wf, log).run([
+		await new SyncEngine(cfg, new State(cfg.stateFile), wf, enginePrices(), log).run([
 			mkBank(new State(cfg.stateFile)),
 		]);
 		// Simulate a lost state.json, plus one new operation.
@@ -187,6 +183,7 @@ describe('engine', () => {
 			{ ...cfg, stateFile: join(dir, 's3-lost.json') },
 			fresh,
 			wf,
+			enginePrices(),
 			log,
 		).run([b]);
 		expect(s.failed).toEqual([]);
@@ -210,10 +207,13 @@ describe('engine', () => {
 				holdings: Object.assign(new HoldingsSnapshot(), { cash: { USD: '1' } }),
 			},
 		];
-		const s = await new SyncEngine(config, new State(config.stateFile), wf, log).run([
-			new Broken('broken', 'x', undefined, {}, ctx()),
-			ok,
-		]);
+		const s = await new SyncEngine(
+			config,
+			new State(config.stateFile),
+			wf,
+			enginePrices(),
+			log,
+		).run([new Broken('broken', 'x', undefined, {}, ctx()), ok]);
 		expect(s.failed).toEqual([{ id: 'broken', error: 'boom' }]);
 		expect(s.ok).toEqual(['ok']);
 	});
@@ -235,7 +235,10 @@ describe('engine', () => {
 			return c;
 		};
 		const run = (connectors: Connector[], opts?: { dryRun?: boolean }) =>
-			new SyncEngine(config, new State(config.stateFile), wf, log).run(connectors, opts);
+			new SyncEngine(config, new State(config.stateFile), wf, enginePrices(), log).run(
+				connectors,
+				opts,
+			);
 		const written = (prefix: string) => wf.stored.filter((a) => a.key?.startsWith(prefix));
 		const failed = (id: string) => [
 			{ id, error: 'Account "Both" has both holdings and transactions: return one of them' },
@@ -340,7 +343,7 @@ describe('engine', () => {
 		const orig = console.log;
 		console.log = () => {};
 		try {
-			await new SyncEngine(config, new State(config.stateFile), wf, log).run([ok], {
+			await new SyncEngine(config, new State(config.stateFile), wf, enginePrices(), log).run([ok], {
 				dryRun: true,
 			});
 		} finally {
@@ -375,7 +378,7 @@ describe('engine', () => {
 		const accountId = (key: string) => wf.stored.find((a) => a.key === key)!.id;
 		// No pass over these cards may invent money: their one operation never changes.
 		const run = async (c: Connector) => {
-			const summary = await new SyncEngine(config, state, wf, log).run([c]);
+			const summary = await new SyncEngine(config, state, wf, enginePrices(), log).run([c]);
 			expect(
 				wf.entries.filter((x) => x.entry.kind === 'adjustment' && x.accountKey.startsWith('cat')),
 			).toEqual([]);
@@ -478,7 +481,13 @@ describe('engine', () => {
 						{ key, name: key, currency: 'UAH', accountType: 'CASH', transactions },
 					];
 					const cfg = { ...config, stateFile };
-					const summary = await new SyncEngine(cfg, new State(stateFile), wf, log).run([connector]);
+					const summary = await new SyncEngine(
+						cfg,
+						new State(stateFile),
+						wf,
+						enginePrices(),
+						log,
+					).run([connector]);
 					expect(summary.failed).toEqual([]);
 				},
 				records: () => wf.entries.filter((x) => x.accountKey === key).map((x) => x.id),
@@ -527,7 +536,9 @@ describe('engine', () => {
 			const connector = new StaticConnector(key, 'x', undefined, {}, ctx());
 			return (source: Pick<TransactionsAccount, 'transactions' | 'currentBalance'>) => {
 				connector.accounts = [{ key, name: key, currency: 'UAH', accountType: 'CASH', ...source }];
-				return new SyncEngine(cfg, new State(cfg.stateFile), wf, log).run([connector]);
+				return new SyncEngine(cfg, new State(cfg.stateFile), wf, enginePrices(), log).run([
+					connector,
+				]);
 			};
 		};
 		const op = (

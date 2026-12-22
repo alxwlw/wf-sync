@@ -21,7 +21,7 @@ import { type AccountData, HoldingsSnapshot } from '../src/models.ts';
 import { State } from '../src/state.ts';
 import {
 	CategorizingConnector,
-	fakeLlama,
+	enginePrices,
 	makeConfig,
 	NOW,
 	StaticConnector,
@@ -31,19 +31,15 @@ import { MemoryWealthfolio } from './memory-wealthfolio.ts';
 
 describe('state commits', () => {
 	let wf: MemoryWealthfolio;
-	const llama = fakeLlama();
 	const dir = mkdtempSync(join(tmpdir(), 'wfsync-commits-'));
 	const config = makeConfig(dir);
 	const log = createLogger('test');
 
 	beforeAll(() => {
 		setSystemTime(NOW);
-		process.env.WF_SYNC_LLAMA_URL = llama.url;
 	});
 	afterAll(() => {
 		setSystemTime();
-		llama.stop();
-		delete process.env.WF_SYNC_LLAMA_URL;
 		rmSync(dir, { recursive: true, force: true });
 	});
 
@@ -55,7 +51,7 @@ describe('state commits', () => {
 		const stateFile = join(dir, `commit-${name}.json`);
 		return { cfg: { ...config, stateFile }, state: new State(stateFile), stateFile };
 	};
-	const engine = (cfg: Config, state: State) => new SyncEngine(cfg, state, wf, log);
+	const engine = (cfg: Config, state: State) => new SyncEngine(cfg, state, wf, enginePrices(), log);
 	const cash = (key: string): AccountData => ({
 		key,
 		name: key,
@@ -208,10 +204,8 @@ describe('state commits', () => {
 	test('a market quote older than four days is warned about, with its time', async () => {
 		const { cfg, state } = own('stale');
 		state.assets.OLD = { id: 'old', mode: 'MARKET', createdAt: 0 };
-		state.assets.EDGE = { id: 'edge', mode: 'MARKET', createdAt: 0 };
 		const fourDaysAgo = NOW.getTime() - 4 * 86_400_000;
 		wf.quotes.set('old', new Date(fourDaysAgo - 1));
-		wf.quotes.set('edge', new Date(fourDaysAgo));
 		const warn = spyOn(log, 'warn');
 
 		try {

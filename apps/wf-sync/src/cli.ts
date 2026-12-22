@@ -16,6 +16,7 @@ import { buildConnectors, type RunSummary, SyncEngine } from './engine.ts';
 import { sleep } from './http.ts';
 import { errorMessage } from './json.ts';
 import { createLogger, setLevel } from './log.ts';
+import { MarketPrices } from './pricing-http.ts';
 import { spendingReport } from './report.ts';
 import { State } from './state.ts';
 import { WealthfolioClient } from './wealthfolio-http.ts';
@@ -47,6 +48,7 @@ async function main(): Promise<number> {
 		config.wealthfolioPassword,
 		log.child('wealthfolio'),
 	);
+	const prices = new MarketPrices(log.child('prices'));
 
 	switch (command) {
 		case 'check':
@@ -62,7 +64,7 @@ async function main(): Promise<number> {
 			return 0;
 		}
 		case 'dry-run': {
-			const engine = new SyncEngine(config, state, wf, log);
+			const engine = new SyncEngine(config, state, wf, prices, log);
 			const built = await buildConnectors(config, state, log);
 			const summary = await engine.run(built.connectors, { dryRun: true });
 			summary.failed.unshift(...built.failed);
@@ -103,7 +105,7 @@ async function main(): Promise<number> {
 	}
 
 	async function runOnce(): Promise<RunSummary> {
-		const engine = new SyncEngine(config, state, wf, log);
+		const engine = new SyncEngine(config, state, wf, prices, log);
 		const built = await buildConnectors(config, state, log);
 		const summary = await engine.run(built.connectors);
 		summary.failed.unshift(...built.failed);

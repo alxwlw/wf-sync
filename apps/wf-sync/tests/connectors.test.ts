@@ -7,8 +7,6 @@ import { MCC_RULES, mccTag } from '../src/connectors/mcc.ts';
 import { MonobankConnector } from '../src/connectors/monobank.ts';
 import { TronConnector } from '../src/connectors/tron.ts';
 import { ZerionConnector } from '../src/connectors/zerion.ts';
-import { createLogger } from '../src/log.ts';
-import { PriceOracle } from '../src/pricing.ts';
 import { ctx, json, mockServer } from './helpers.ts';
 
 // ---------------------------------------------------------------- exchanges
@@ -457,16 +455,6 @@ describe('bitcoin', () => {
 
 	test('the connector is built in', async () => {
 		expect(await resolveConnector('bitcoin')).toBe(BitcoinConnector);
-	});
-});
-
-describe('prices', () => {
-	test("a connector's own price is used without a lookup, stablecoins stay at 1", async () => {
-		const token = { symbol: 'SOL-USDC-8HOQNE', quantity: '1', priceUsd: 259 };
-		const stable = { symbol: 'USDC', quantity: '1', priceUsd: 0.9993 };
-		const prices = await new PriceOracle([], createLogger('test')).priceAll([token, stable]);
-		expect(prices.get(token)?.usd).toBe(259);
-		expect(prices.get(stable)?.usd).toBe(1);
 	});
 });
 

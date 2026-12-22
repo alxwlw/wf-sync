@@ -23,6 +23,7 @@ import { State } from '../src/state.ts';
 import { makeConfig, NOW, StaticConnector } from './engine-fakes.ts';
 import { ctx } from './helpers.ts';
 import { MemoryWealthfolio } from './memory-wealthfolio.ts';
+import { TablePrices } from './table-prices.ts';
 
 describe('what Wealthfolio already holds', () => {
 	let wf: MemoryWealthfolio;
@@ -42,7 +43,9 @@ describe('what Wealthfolio already holds', () => {
 	});
 	const file = (name: string) => join(dir, `held-${name}.json`);
 	const pass = (stateFile: string, connector: Connector) =>
-		new SyncEngine({ ...config, stateFile }, new State(stateFile), wf, log).run([connector]);
+		new SyncEngine({ ...config, stateFile }, new State(stateFile), wf, new TablePrices(), log).run([
+			connector,
+		]);
 	const connector = (id: string, account: AccountData) => {
 		const c = new StaticConnector(id, 'x', undefined, {}, ctx());
 		c.accounts = [account];
@@ -171,19 +174,6 @@ describe('what Wealthfolio already holds', () => {
 		const snapshot = wf.snapshots.find((x) => x.accountId === account.id)!;
 		expect(snapshot.positions.map((h) => h.assetId)).toEqual(['kept']);
 		expect(wf.coins.map((a) => a.id)).toEqual(['kept']);
-	});
-
-	test('a last quote with an unreadable time leaves the asset to Wealthfolio', async () => {
-		const state = new State(file('odd'));
-		state.assets.ODD = { id: 'odd', mode: 'MARKET', createdAt: 0 };
-		wf.quotes.set('odd', new Date(NaN));
-
-		const summary = await new SyncEngine(config, state, wf, log).run([]);
-
-		expect(summary.failed).toEqual([]);
-		expect(wf.calls.filter((c) => c === 'lastQuotes')).toHaveLength(1);
-		expect(state.assets.ODD?.mode).toBe('MARKET');
-		expect(wf.calls).not.toContain('setQuoteMode');
 	});
 
 	test('settings that cannot be read only warn: the accounts are still written', async () => {

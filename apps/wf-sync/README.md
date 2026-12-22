@@ -7,7 +7,7 @@ savings plans stay current without manual entry. It talks to Wealthfolio through
 | Source                                                                                       | Becomes in Wealthfolio                                                               |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | Binance, OKX, Kraken, WhiteBIT (and any other [ccxt](https://github.com/ccxt/ccxt) exchange) | a **Holdings** account: a balance snapshot every run, Spot + Funding + Earn          |
-| EVM and Solana wallets, through the [Zerion API](https://developers.zerion.io)               | a **Holdings** account per address: every token that has a price, on every chain     |
+| EVM and Solana wallets, through the [Zerion API](https://developers.zerion.io)               | a **Holdings** account per address: tokens on every chain, unverified ones if priced |
 | TRON wallets, through the public TronGrid API                                                | a **Holdings** account per address: TRX, staked TRX, USDT and USDC                   |
 | Bitcoin addresses, through the public mempool.space API                                      | a **Holdings** account per address                                                   |
 | Monobank cards                                                                               | a **Transactions** cash account: each operation imported once, exact opening balance |
@@ -135,8 +135,8 @@ To go back to an older image, with the Docker Compose setup above:
 1. Every connector reports the current state of its accounts. One failing connector is logged; the others
    still sync.
 2. Positions are normalized: stablecoins become USD cash (`stablecoins_as_cash`); dust below
-   `min_value_usd` and unpriceable tokens are dropped; Kraken staking suffixes (`DOT.S`, `ETH2.S`) and
-   Binance `LD*` earn shares collapse into the base coin.
+   `min_value_usd` is dropped; a coin nobody prices is kept, with a warning in the log; Kraken staking
+   suffixes (`DOT.S`, `ETH2.S`) and Binance `LD*` earn shares collapse into the base coin.
 3. Accounts are found or created in Wealthfolio, tagged `provider = WF_SYNC` with a stable key, so they
    can be renamed in the UI.
 4. Holdings accounts get today's snapshot (one per day, updated in place); one coin is one asset across
@@ -158,9 +158,13 @@ To go back to an older image, with the Docker Compose setup above:
 
 Coins are `CRYPTO` assets quoted in USD, and Wealthfolio prices the common ones itself (Yahoo `BTC-USD`).
 If its providers return no quote at all within 6 hours (an obscure token), wf-sync switches the asset to
-`MANUAL` and writes its own price every run: Zerion's for wallets, public exchange tickers (no keys)
-otherwise. An asset that had quotes and only went stale is left alone and logged.
-Symbols in `pricing.manual_symbols` are priced by wf-sync from the start (WBT is not on Yahoo).
+`MANUAL` and writes its own price every run: Zerion's for EVM and Solana wallets, DefiLlama's for TRON
+and Bitcoin, public exchange tickers (no keys) otherwise. When wf-sync finds no price either, it writes
+nothing and the asset keeps its last quote. An asset that had quotes and only went stale is left alone
+and logged.
+Symbols in `pricing.manual_symbols` are priced by wf-sync from the start (WBT is not on Yahoo). A symbol added
+to the list later is switched on the first run after a restart (the config is read at start), and market quotes
+of earlier days stay in its history. Taking a symbol off the list does not switch it back.
 
 ### Monobank
 
@@ -253,8 +257,9 @@ does not read it, except two names that belong to `original`: do not use `operat
   `demo` tier: 300 a day, 75 of them for EVM, one a second. Keep `EVM addresses × runs a day` under that limit:
   six addresses on a demo key need `interval_minutes: 180`, with room left for manual runs. Past the limit EVM
   connectors get 429 until midnight UTC. The `ratelimit-*` headers of any answer show a key's real limits.
-- **What a wallet account leaves out.** Tokens with no price, and rent locked in Solana token accounts. Debt
-  isn't counted either, only logged as a warning, and Zerion has no protocol positions for Solana.
+- **What a wallet account leaves out.** Unverified tokens with no price, and rent locked in Solana token
+  accounts. Debt isn't counted either, only logged as a warning, and Zerion has no protocol positions for
+  Solana.
 - **TRON and Bitcoin.** TRON reads TRX, USDT and USDC only: its other token balances are mostly airdropped
   spam. Bitcoin reads the listed addresses only, so a wallet that moves change to new addresses of its own
   holds more than they show.
@@ -269,10 +274,11 @@ does not read it, except two names that belong to `original`: do not use `operat
 pnpm exec moon run wf-sync:lint wf-sync:format wf-sync:typecheck wf-sync:test
 ```
 
-Tests run every connector and the engine against mocked APIs (exchanges, Zerion, TronGrid, mempool.space,
-Monobank, DefiLlama). The engine runs on a Wealthfolio kept in memory, the REST client on a fake server, and
-one shared set of tests holds the two to the same behaviour. The engine was also checked against a locally
-built Wealthfolio server.
+Tests run every connector that calls an API against a mocked one (exchanges, Zerion, TronGrid, mempool.space,
+Monobank). The engine runs on a Wealthfolio kept in memory, the REST client on a fake server, and one shared
+set of tests holds the two to the same behaviour. The price rules run on a table (`tests/table-prices.ts`),
+the network source of prices on fake answers. The engine was also checked against a locally built
+Wealthfolio server.
 
 ```text
 src/
@@ -282,7 +288,8 @@ src/
   state.ts          the state file
   wealthfolio.ts    what wf-sync asks of Wealthfolio, in its own words
   wealthfolio-http.ts  the REST client and the record format
-  pricing.ts        prices: stablecoins → the source's own → DefiLlama → exchange tickers
+  pricing.ts        price rules and quote modes: stablecoins → the source's own → DefiLlama → tickers
+  pricing-http.ts   DefiLlama and exchange tickers
   connectors/       binance/okx/kraken/whitebit (ccxt), zerion, tron, bitcoin, monobank, manual
   sdk.ts            the 'wf-sync' module plugins import
 plugins/            your connectors
