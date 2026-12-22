@@ -126,10 +126,13 @@ refused: wf-sync does not start.
 5. Transactions accounts get only new operations, deduplicated by operation id and `idempotencyKey`.
    The Monobank cursor moves only after a successful write. An id is remembered while the source keeps
    returning the operation and for at least 120 days after the last such run; an operation that comes back
-   later is not written a second time and leaves the balance as it is. After a lost `state.json` or a
-   write cut off midway, the balance is recalculated from the records Wealthfolio holds. If a record of
-   wf-sync was changed or deleted by hand, such a recalculation adds an adjustment for the difference,
-   flagged _needs review_.
+   later is not written a second time and leaves the balance as it is. wf-sync reads its records back and
+   recalculates the balance from them only when Wealthfolio refuses a record it already has, or when
+   wf-sync has no saved balance for the account (a lost `state.json`, say). A record whose amount, type or
+   status was changed by hand then gets an adjustment for the difference to the source's balance, flagged
+   _needs review_. So does a record deleted by hand, unless it is an operation that the source still
+   returns and wf-sync no longer remembers (a lost `state.json`, or an id dropped as above): that one is
+   written again.
 
 ### Prices
 

@@ -61,8 +61,8 @@ export interface CashTransaction {
 	/**
 	 * Stable unique id from the source — used for deduplication. It is remembered while the
 	 * source keeps returning the operation and for at least 120 days after the last such pass.
-	 * An operation that comes back later is not written again (its `idempotencyKey` stops it)
-	 * and does not change the balance.
+	 * An operation that comes back later, while its record is still in Wealthfolio, is not written
+	 * again (its `idempotencyKey` stops it) and does not change the balance.
 	 */
 	id: string;
 	time: Date;
