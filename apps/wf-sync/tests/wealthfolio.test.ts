@@ -306,6 +306,11 @@ describe('the HTTP client', () => {
 		transactions: [],
 	};
 	const entries = [operation('-5')];
+	const writes = {
+		addEntries: (wf: WealthfolioClient) => wf.addEntries('acc1', account, entries),
+		createAccount: (wf: WealthfolioClient) => wf.createAccount(bank),
+		createAsset: (wf: WealthfolioClient) => wf.createAsset('BTC', 'Bitcoin', 'MARKET'),
+	};
 
 	describe('the session', () => {
 		/** Tokens the server hands out, one for each login; the requests carry them. */
@@ -374,6 +379,27 @@ describe('the HTTP client', () => {
 			expect(bodies()[3]).toEqual(bodies()[0]);
 		});
 
+		test.each(['createAccount', 'createAsset'] as const)(
+			'%s refused with 401 is sent again after the login',
+			async (write) => {
+				secured(expired(1, { id: '1' }));
+
+				await writes[write](client('pw'));
+
+				const post = write === 'createAccount' ? 'POST /accounts' : 'POST /assets';
+				expect(sent()).toEqual([post, ...relogin, post]);
+			},
+		);
+
+		test('a status question answered 401 does not start a login of its own', async () => {
+			handler = (_req, url) =>
+				url.pathname === '/api/v1/auth/status' ? json({ error: 'no' }, 401) : session('t');
+
+			await client('pw').login();
+
+			expect(sent()).toEqual(relogin);
+		});
+
 		test('a second 401 in a row is an error', async () => {
 			secured(expired(Number.POSITIVE_INFINITY, []));
 
@@ -392,12 +418,6 @@ describe('the HTTP client', () => {
 	});
 
 	describe('writes that must not be repeated', () => {
-		const writes = {
-			addEntries: (wf: WealthfolioClient) => wf.addEntries('acc1', account, entries),
-			createAccount: (wf: WealthfolioClient) => wf.createAccount(bank),
-			createAsset: (wf: WealthfolioClient) => wf.createAsset('BTC', 'Bitcoin', 'MARKET'),
-		};
-
 		test.each(['addEntries', 'createAccount', 'createAsset'] as const)(
 			'%s is sent once when the server fails',
 			async (write) => {
@@ -500,10 +520,24 @@ describe('the HTTP client', () => {
 			]);
 		});
 
+		test('an own account without its key has none', async () => {
+			answer([stored('1', 'Bare', { provider: 'WF_SYNC', providerAccountId: null })]);
+
+			expect((await client().accounts()).map((a) => a.key)).toStrictEqual([undefined]);
+		});
+
 		test('a mode wf-sync does not know goes through, for the engine to refuse', async () => {
 			answer([stored('1', 'Later', { trackingMode: 'SOMETHING_NEW' })]);
 
 			expect((await client().accounts()).map((a) => String(a.mode))).toEqual(['SOMETHING_NEW']);
+		});
+
+		test('an asset created without a name is called by its symbol', async () => {
+			answer({ id: '1', instrumentType: 'CRYPTO', quoteCcy: 'USD', quoteMode: 'MANUAL' });
+
+			await client().createAsset('JTO', undefined, 'MANUAL');
+
+			expect(bodies()[0]).toMatchObject({ name: 'JTO', quoteMode: 'MANUAL' });
 		});
 
 		test('assets: a symbol for a coin in USD only', async () => {

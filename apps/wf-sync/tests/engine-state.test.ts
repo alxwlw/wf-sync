@@ -138,6 +138,70 @@ describe('state commits', () => {
 		expect(save).not.toHaveBeenCalled();
 	});
 
+	test('an asset Wealthfolio already has under the symbol is used, in its mode', async () => {
+		const { cfg, state } = own('held-asset');
+		const account = cash('held-card');
+		account.holdings!.positions = [{ symbol: 'XYZ', quantity: '2' }];
+		const c = new StaticConnector('held', 'x', undefined, {}, ctx());
+		c.accounts = [account];
+		const assets = spyOn(client, 'assets').mockResolvedValue([
+			{ id: 'other', symbol: 'ABC', mode: 'MARKET' },
+			{ id: 'held', symbol: 'XYZ', mode: 'MANUAL' },
+		]);
+		const create = spyOn(client, 'createAsset');
+
+		try {
+			await engine(cfg, state).run([c]);
+			expect(create).not.toHaveBeenCalled();
+		} finally {
+			assets.mockRestore();
+			create.mockRestore();
+		}
+
+		expect(state.assets.XYZ).toEqual({ id: 'held', mode: 'MANUAL', createdAt: NOW.getTime() });
+	});
+
+	test.each([
+		[true, ['Wealthfolio had no base currency; set it to USD (base_currency in config)']],
+		[false, []],
+	])('a base currency set by this pass (%p) is announced', async (wasSet, warnings) => {
+		const { cfg, state } = own(`currency-${wasSet}`);
+		const ensure = spyOn(client, 'ensureBaseCurrency').mockResolvedValue(wasSet);
+		const warn = spyOn(log, 'warn');
+
+		try {
+			await engine(cfg, state).run([]);
+			expect(warn.mock.calls.map((call) => call[0])).toEqual(warnings);
+		} finally {
+			ensure.mockRestore();
+			warn.mockRestore();
+		}
+	});
+
+	test('a market quote older than four days is warned about, with its time', async () => {
+		const { cfg, state } = own('stale');
+		state.assets.OLD = { id: 'old', mode: 'MARKET', createdAt: 0 };
+		state.assets.EDGE = { id: 'edge', mode: 'MARKET', createdAt: 0 };
+		const fourDaysAgo = NOW.getTime() - 4 * 86_400_000;
+		const latest = spyOn(client, 'lastQuotes').mockResolvedValue(
+			new Map([
+				['old', new Date(fourDaysAgo - 1)],
+				['edge', new Date(fourDaysAgo)],
+			]),
+		);
+		const warn = spyOn(log, 'warn');
+
+		try {
+			await engine(cfg, state).run([]);
+			expect(warn.mock.calls.map((call) => call[0])).toEqual([
+				'OLD: last market quote is from 2028-01-11T11:59:59.999Z; check Wealthfolio market data',
+			]);
+		} finally {
+			latest.mockRestore();
+			warn.mockRestore();
+		}
+	});
+
 	test("the engine leaves the connector's state alone", async () => {
 		const { cfg, state, stateFile } = own('places');
 		const c = new CategorizingConnector(
