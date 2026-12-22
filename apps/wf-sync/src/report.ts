@@ -7,7 +7,7 @@
 
 import { abs, add, type Dec, toNumber } from './decimal.ts';
 import { arr, path, str } from './json.ts';
-import { originalOf } from './wealthfolio.ts';
+import { originalOf } from './wealthfolio-http.ts';
 
 const MONTHS_BACK = 11;
 const PAGE = 200;

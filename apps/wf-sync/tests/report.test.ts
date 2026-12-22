@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { type ReportSource, spendingReport } from '../src/report.ts';
 import type { Money } from '../src/sdk.ts';
-import { toActivity } from '../src/wealthfolio.ts';
+import { toActivity } from '../src/wealthfolio-http.ts';
 import { tableCells } from './helpers.ts';
 import { storedActivity } from './wealthfolio-server.ts';
 

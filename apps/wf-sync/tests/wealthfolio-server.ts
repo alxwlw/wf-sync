@@ -1,6 +1,6 @@
 /** A fake of the Wealthfolio server, for the tests of the HTTP client. */
 
-import type { NewWfActivity } from '../src/wealthfolio.ts';
+import type { NewWfActivity } from '../src/wealthfolio-http.ts';
 import { json, mockServer } from './helpers.ts';
 
 /** An activity as Wealthfolio returns it: metadata is sent as a string and comes back as an object. */

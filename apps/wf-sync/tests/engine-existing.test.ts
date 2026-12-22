@@ -20,7 +20,7 @@ import { SyncEngine } from '../src/engine.ts';
 import { createLogger } from '../src/log.ts';
 import { type AccountData, HoldingsSnapshot } from '../src/models.ts';
 import { State } from '../src/state.ts';
-import { WealthfolioClient } from '../src/wealthfolio.ts';
+import { WealthfolioClient } from '../src/wealthfolio-http.ts';
 import { makeConfig, NOW, StaticConnector } from './engine-fakes.ts';
 import { ctx } from './helpers.ts';
 import { fakeWealthfolio } from './wealthfolio-server.ts';

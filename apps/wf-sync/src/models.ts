@@ -14,6 +14,12 @@ import { add, type Dec } from './decimal.ts';
 
 export type AccountType = 'CRYPTOCURRENCY' | 'CASH' | 'SECURITIES';
 
+/** How an account is followed: by today's balances or by its operations. */
+export type TrackingMode = 'HOLDINGS' | 'TRANSACTIONS';
+
+/** Where the price of an asset comes from: market providers or wf-sync itself. */
+export type QuoteMode = 'MARKET' | 'MANUAL';
+
 export interface Position {
 	/** Ticker as Wealthfolio should show it, e.g. "BTC". */
 	symbol: string;
@@ -127,8 +133,9 @@ export interface SpendingRule {
 	id: string;
 	name: string;
 	pattern: string;
+	/** Id of a category in Wealthfolio's spending taxonomy: a built-in one ("cat_…") or your own. */
 	categoryId: string;
 }
 
-export const trackingMode = (a: AccountData): 'HOLDINGS' | 'TRANSACTIONS' =>
+export const trackingMode = (a: AccountData): TrackingMode =>
 	a.transactions ? 'TRANSACTIONS' : 'HOLDINGS';

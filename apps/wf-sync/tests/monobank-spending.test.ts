@@ -15,7 +15,7 @@ import { type RunSummary, SyncEngine } from '../src/engine.ts';
 import { createLogger } from '../src/log.ts';
 import { spendingReport } from '../src/report.ts';
 import { State } from '../src/state.ts';
-import { WealthfolioClient } from '../src/wealthfolio.ts';
+import { WealthfolioClient } from '../src/wealthfolio-http.ts';
 import { makeConfig, NOW } from './engine-fakes.ts';
 import { ctx, json, mockServer, tableCells } from './helpers.ts';
 import { fakeWealthfolio } from './wealthfolio-server.ts';

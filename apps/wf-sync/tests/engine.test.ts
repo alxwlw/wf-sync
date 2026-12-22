@@ -19,7 +19,7 @@ import { createLogger } from '../src/log.ts';
 import { type AccountData, type CashTransaction, HoldingsSnapshot } from '../src/models.ts';
 import type { HoldingsAccount, TransactionsAccount } from '../src/sdk.ts';
 import { State } from '../src/state.ts';
-import { WealthfolioClient } from '../src/wealthfolio.ts';
+import { WealthfolioClient } from '../src/wealthfolio-http.ts';
 import {
 	CategorizingConnector,
 	fakeLlama,

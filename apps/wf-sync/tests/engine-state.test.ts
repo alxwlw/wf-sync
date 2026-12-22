@@ -10,7 +10,7 @@ import { SyncEngine } from '../src/engine.ts';
 import { createLogger } from '../src/log.ts';
 import { type AccountData, HoldingsSnapshot } from '../src/models.ts';
 import { State } from '../src/state.ts';
-import { WealthfolioClient } from '../src/wealthfolio.ts';
+import { WealthfolioClient } from '../src/wealthfolio-http.ts';
 import {
 	CategorizingConnector,
 	fakeLlama,
@@ -126,9 +126,7 @@ describe('state commits', () => {
 	test('an audit that switches nothing saves nothing', async () => {
 		const { cfg, state } = own('audit-quoted');
 		state.assets.QUOTED = { id: 'quoted', mode: 'MARKET', createdAt: 0 };
-		const latest = spyOn(client, 'latestQuotes').mockResolvedValue({
-			quoted: { quote: { timestamp: NOW.toISOString() } },
-		} as Awaited<ReturnType<WealthfolioClient['latestQuotes']>>);
+		const latest = spyOn(client, 'lastQuotes').mockResolvedValue(new Map([['quoted', NOW]]));
 		const save = spyOn(state, 'save');
 
 		try {

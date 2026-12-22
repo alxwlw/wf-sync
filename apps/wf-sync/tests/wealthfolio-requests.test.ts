@@ -14,7 +14,7 @@ import { createLogger } from '../src/log.ts';
 import { HoldingsSnapshot } from '../src/models.ts';
 import { spendingReport } from '../src/report.ts';
 import { State } from '../src/state.ts';
-import { WealthfolioClient } from '../src/wealthfolio.ts';
+import { WealthfolioClient } from '../src/wealthfolio-http.ts';
 import { CategorizingConnector, makeConfig, NOW, StaticConnector } from './engine-fakes.ts';
 import { ctx } from './helpers.ts';
 import { fakeWealthfolio } from './wealthfolio-server.ts';

@@ -10,16 +10,22 @@ import { type Connector, resolveConnector } from './connectors/base.ts';
 import { type Dec, isZero, toNumber } from './decimal.ts';
 import { errorMessage } from './json.ts';
 import type { Logger } from './log.ts';
-import { type AccountData, HoldingsSnapshot, type Position, trackingMode } from './models.ts';
+import {
+	type AccountData,
+	HoldingsSnapshot,
+	type Position,
+	type QuoteMode,
+	trackingMode,
+} from './models.ts';
 import { type Price, PriceOracle } from './pricing.ts';
 import type { AssetState, State } from './state.ts';
 import { isUsdStable } from './symbols.ts';
 import {
-	PROVIDER,
-	toActivity,
-	type WealthfolioClient,
-	type WfAccount,
-	type WfAsset,
+	AlreadyRecorded,
+	type StoredAccount,
+	type StoredAsset,
+	type StoredPosition,
+	type Wealthfolio,
 } from './wealthfolio.ts';
 
 export interface RunSummary {
@@ -81,13 +87,13 @@ export async function buildConnectors(
 
 export class SyncEngine {
 	private oracle: PriceOracle;
-	private wfAccounts?: WfAccount[];
-	private wfAssets?: WfAsset[];
+	private wfAccounts?: StoredAccount[];
+	private wfAssets?: StoredAsset[];
 
 	constructor(
 		private readonly config: Config,
 		private readonly state: State,
-		private readonly wf: WealthfolioClient,
+		private readonly wf: Wealthfolio,
 		private readonly log: Logger,
 	) {
 		this.oracle = new PriceOracle(config.pricing.exchanges, log.child('prices'));
@@ -149,18 +155,12 @@ export class SyncEngine {
 					const accountId = await this.ensureAccount(a);
 					if (a.transactions) await this.joinSpendingReports(connector, accountId);
 					if (a.holdings) {
-						const holdings = [];
+						const holdings: StoredPosition[] = [];
 						for (const p of a.holdings.positions) {
 							const asset = await this.ensureAsset(p.symbol, p.name);
 							if (asset.mode === 'MARKET') touchedMarketAssets.add(asset.id);
-							holdings.push({
-								assetId: asset.id,
-								symbol: p.symbol,
-								quantity: p.quantity,
-								currency: 'USD',
-							});
+							holdings.push({ assetId: asset.id, symbol: p.symbol, quantity: p.quantity });
 						}
-						// No date: the server stamps "today" in the user's configured timezone.
 						await this.wf.saveSnapshot(accountId, holdings, a.holdings.cash);
 						this.log.info(
 							`[${connector.id}] ${a.name}: snapshot with ${holdings.length} position(s), cash ${fmtCash(a.holdings.cash)}`,
@@ -187,14 +187,14 @@ export class SyncEngine {
 			const asset = this.state.assets[symbol];
 			if (asset?.mode !== 'MANUAL') continue;
 			try {
-				await this.wf.putManualQuote(asset.id, usd, 'USD', today);
+				await this.wf.putQuote(asset.id, usd, today);
 			} catch (e) {
 				this.log.warn(`Could not save manual quote for ${symbol}: ${errorMessage(e)}`);
 			}
 		}
 		if (touchedMarketAssets.size) {
 			await this.wf
-				.syncMarketData([...touchedMarketAssets])
+				.refreshQuotes([...touchedMarketAssets])
 				.catch((e: unknown) =>
 					this.log.warn(`Market data sync request failed: ${errorMessage(e)}`),
 				);
@@ -244,33 +244,22 @@ export class SyncEngine {
 	// accounts & assets
 
 	private async ensureAccount(a: AccountData): Promise<string> {
-		this.wfAccounts ??= await this.wf.listAccounts();
+		this.wfAccounts ??= await this.wf.accounts();
 		const known = this.state.accounts[a.key];
 		const existing =
 			(known && this.wfAccounts.find((x) => x.id === known)) ||
-			this.wfAccounts.find((x) => x.provider === PROVIDER && x.providerAccountId === a.key);
+			this.wfAccounts.find((x) => x.key === a.key);
 		if (existing) {
 			const mode = trackingMode(a);
-			if (
-				existing.trackingMode &&
-				existing.trackingMode !== mode &&
-				existing.trackingMode !== 'NOT_SET'
-			) {
+			if (existing.mode && existing.mode !== mode) {
 				throw new Error(
-					`Account "${existing.name}" is in ${existing.trackingMode} mode, wf-sync needs ${mode}`,
+					`Account "${existing.name}" is in ${existing.mode} mode, wf-sync needs ${mode}`,
 				);
 			}
 			this.state.accounts[a.key] = existing.id;
 			return existing.id;
 		}
-		const created = await this.wf.createAccount({
-			name: a.name,
-			accountType: a.accountType,
-			group: a.group,
-			currency: a.currency,
-			providerAccountId: a.key,
-			trackingMode: trackingMode(a),
-		});
+		const created = await this.wf.createAccount(a);
 		this.log.info(`Created Wealthfolio account "${a.name}" (${trackingMode(a)})`);
 		this.wfAccounts.push(created);
 		this.state.accounts[a.key] = created.id;
@@ -289,8 +278,7 @@ export class SyncEngine {
 		const joined = this.state.spending.accounts;
 		if (joined[accountId]) return;
 		try {
-			const { accountIds } = await this.wf.spendingAccounts();
-			await this.wf.setSpendingAccounts([...new Set([...accountIds, accountId])]);
+			await this.wf.joinSpendingReports(accountId);
 			joined[accountId] = true;
 		} catch (e) {
 			this.log.warn(`[${connector.id}] could not join spending reports: ${errorMessage(e)}`);
@@ -305,7 +293,7 @@ export class SyncEngine {
 		const version = String(Bun.hash(JSON.stringify(rules)));
 		if (seeded[connector.id] === version) return;
 		try {
-			for (const rule of rules) await this.wf.upsertSpendingRule(rule);
+			for (const rule of rules) await this.wf.putSpendingRule(rule);
 			seeded[connector.id] = version;
 		} catch (e) {
 			this.log.warn(`[${connector.id}] could not seed spending rules: ${errorMessage(e)}`);
@@ -314,23 +302,20 @@ export class SyncEngine {
 
 	private async ensureAsset(symbol: string, name?: string): Promise<AssetState> {
 		const cached = this.state.assets[symbol];
-		this.wfAssets ??= await this.wf.listAssets();
+		this.wfAssets ??= await this.wf.assets();
 		if (cached && this.wfAssets.some((x) => x.id === cached.id)) return cached;
 
-		const found = this.wfAssets.find(
-			(x) =>
-				x.instrumentType === 'CRYPTO' &&
-				(x.instrumentSymbol ?? x.displayCode)?.toUpperCase() === symbol &&
-				x.quoteCcy === 'USD',
-		);
+		const found = this.wfAssets.find((x) => x.symbol === symbol);
 		if (found) {
 			// createdAt = first seen by wf-sync, so pre-existing assets get the same grace period.
-			const s: AssetState = { id: found.id, mode: found.quoteMode, createdAt: Date.now() };
+			const s: AssetState = { id: found.id, mode: found.mode, createdAt: Date.now() };
 			this.state.assets[symbol] = s;
 			return s;
 		}
-		const mode = this.config.pricing.manualSymbols.includes(symbol) ? 'MANUAL' : 'MARKET';
-		const created = await this.wf.createCryptoAsset(symbol, name, mode);
+		const mode: QuoteMode = this.config.pricing.manualSymbols.includes(symbol)
+			? 'MANUAL'
+			: 'MARKET';
+		const created = await this.wf.createAsset(symbol, name, mode);
 		this.wfAssets.push(created);
 		const s: AssetState = { id: created.id, mode, createdAt: Date.now() };
 		this.state.assets[symbol] = s;
@@ -341,12 +326,11 @@ export class SyncEngine {
 	/** A fresh Wealthfolio (onboarding skipped) has no base currency, and then no valuation runs at all. */
 	private async ensureBaseCurrency(): Promise<void> {
 		try {
-			const s = await this.wf.settings();
-			if (s.baseCurrency) return;
-			await this.wf.updateSettings({ baseCurrency: this.config.baseCurrency });
-			this.log.warn(
-				`Wealthfolio had no base currency; set it to ${this.config.baseCurrency} (base_currency in config)`,
-			);
+			if (await this.wf.ensureBaseCurrency(this.config.baseCurrency)) {
+				this.log.warn(
+					`Wealthfolio had no base currency; set it to ${this.config.baseCurrency} (base_currency in config)`,
+				);
+			}
 		} catch (e) {
 			this.log.warn(`Could not check Wealthfolio base currency: ${errorMessage(e)}`);
 		}
@@ -362,21 +346,21 @@ export class SyncEngine {
 			([, a]) => a.mode === 'MARKET' && Date.now() - (a.createdAt ?? 0) > 6 * 3600_000,
 		);
 		if (!market.length) return;
-		let latest: Awaited<ReturnType<WealthfolioClient['latestQuotes']>>;
+		let quotes: Map<string, Date>;
 		try {
-			latest = await this.wf.latestQuotes(market.map(([, a]) => a.id));
+			quotes = await this.wf.lastQuotes(market.map(([, a]) => a.id));
 		} catch (e) {
 			this.log.warn(`Could not read latest quotes: ${errorMessage(e)}`);
 			return;
 		}
 		let switched = false;
 		for (const [symbol, a] of market) {
-			const q = latest[a.id];
-			if (q?.quote) {
-				const ts = Date.parse(q.quote.timestamp);
-				if (Number.isFinite(ts) && Date.now() - ts > STALE_QUOTE_DAYS * DAY_MS) {
+			const last = quotes.get(a.id);
+			if (last) {
+				// An unreadable time is NaN: never stale, so toISOString() is not reached with it.
+				if (Date.now() - last.getTime() > STALE_QUOTE_DAYS * DAY_MS) {
 					this.log.warn(
-						`${symbol}: last market quote is from ${q.quote.timestamp}; check Wealthfolio market data`,
+						`${symbol}: last market quote is from ${last.toISOString()}; check Wealthfolio market data`,
 					);
 				}
 				continue;
@@ -406,7 +390,7 @@ export class SyncEngine {
 		try {
 			await this.writeEntries(accountId, a, plan.entries);
 		} catch (e) {
-			if (!/duplicate|unique constraint|idempotency/i.test(errorMessage(e))) throw e;
+			if (!(e instanceof AlreadyRecorded)) throw e;
 			// Wealthfolio has some of these already: the answer to an earlier write or the state was
 			// lost, or an operation came back after its id was dropped. A second refusal is an error.
 			plan = settle(await this.restoreBook(accountId, a, known, now), a, now);
@@ -445,8 +429,7 @@ export class SyncEngine {
 	}
 
 	private async writeEntries(accountId: string, a: AccountData, entries: Entry[]): Promise<void> {
-		if (entries.length)
-			await this.wf.createActivities(entries.map((e) => toActivity(accountId, a, e)));
+		if (entries.length) await this.wf.addEntries(accountId, a, entries);
 	}
 
 	private printAccount(a: AccountData): void {
