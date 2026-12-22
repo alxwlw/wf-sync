@@ -345,6 +345,43 @@ describe('prices in a pass', () => {
 		]);
 	});
 
+	/** Wealthfolio refuses to switch one asset only. */
+	const refuseSwitchOf = (assetId: string) => {
+		const real = wf.setQuoteMode.bind(wf);
+		spyOn(wf, 'setQuoteMode').mockImplementation(async (id, mode) => {
+			if (id === assetId) throw new Error('refused');
+			await real(id, mode);
+		});
+	};
+
+	test('a listed coin that was switched is saved although a later one was refused', async () => {
+		config.pricing = { manualSymbols: ['AAA', 'BBB'], exchanges: [] };
+		known('AAA', 0);
+		known('BBB', 0);
+		refuseSwitchOf('id-BBB');
+
+		await audit();
+
+		expect(saved('AAA')).toBe('MANUAL');
+		expect(saved('BBB')).toBe('MARKET');
+		expect(warnings).toEqual(['BBB: could not switch to MANUAL: refused']);
+	});
+
+	test('an unquoted coin that was switched is saved although a later one was refused', async () => {
+		config.pricing = { manualSymbols: [], exchanges: [] };
+		known('AAA', 0);
+		known('BBB', 0);
+		state.assets.AAA!.createdAt = 0;
+		state.assets.BBB!.createdAt = 0;
+		refuseSwitchOf('id-BBB');
+
+		await audit();
+
+		expect(saved('AAA')).toBe('MANUAL');
+		expect(saved('BBB')).toBe('MARKET');
+		expect(warnings).toEqual(['BBB: could not switch to MANUAL: refused']);
+	});
+
 	test('a coin taken off the list stays MANUAL', async () => {
 		manual('WBT');
 
