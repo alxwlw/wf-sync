@@ -81,6 +81,49 @@ describe('what Wealthfolio already holds', () => {
 		expect(wf.snapshots.filter((x) => x.accountId === account.id)).toHaveLength(2);
 	});
 
+	/** A plugin is loaded without a type check, so its account can come without a key. */
+	const keyless = ({ key: _, ...account }: AccountData) => account as AccountData;
+
+	test('a holdings account without a key is not taken for one made by hand', async () => {
+		wf.stored.push({ id: 'by-hand', name: 'Savings', mode: 'HOLDINGS' });
+		const summary = await pass(
+			file('keyless-holdings'),
+			connector(
+				'keyless-holdings',
+				keyless({
+					key: 'dropped',
+					name: 'No key',
+					currency: 'USD',
+					accountType: 'CASH',
+					holdings: Object.assign(new HoldingsSnapshot(), { cash: { USD: '7' } }),
+				}),
+			),
+		);
+
+		expect(summary.failed).toEqual([]);
+		expect(wf.snapshots.filter((x) => x.accountId === 'by-hand')).toEqual([]);
+		const created = wf.stored.find((a) => a.name === 'No key')!;
+		expect(created.id).not.toBe('by-hand');
+		expect(wf.snapshots).toMatchObject([{ accountId: created.id, cash: { USD: '7' } }]);
+	});
+
+	test('an account with operations and no key is not taken for one made by hand', async () => {
+		wf.stored.push({ id: 'by-hand-card', name: 'Wallet', mode: 'TRANSACTIONS' });
+		const summary = await pass(
+			file('keyless-card'),
+			connector('keyless-card', keyless(card('dropped', 'No key card'))),
+		);
+
+		expect(summary.failed).toEqual([]);
+		expect(wf.entries.filter((x) => x.accountId === 'by-hand-card')).toEqual([]);
+		const created = wf.stored.find((a) => a.name === 'No key card')!;
+		expect(created.id).not.toBe('by-hand-card');
+		expect(wf.entries.filter((x) => x.accountId === created.id).map((x) => x.id)).toEqual([
+			'opening',
+			'dropped-1',
+		]);
+	});
+
 	test('an account in the other mode fails its connector', async () => {
 		held('mode', 'Mode', 'HOLDINGS');
 		const summary = await pass(file('mode'), connector('mode', card('mode', 'Mode')));

@@ -248,7 +248,8 @@ export class SyncEngine {
 		const known = this.state.accounts[a.key];
 		const existing =
 			(known && this.wfAccounts.find((x) => x.id === known)) ||
-			this.wfAccounts.find((x) => x.key === a.key);
+			// A plugin can leave the key out: that must not match an account made by hand, which has none.
+			this.wfAccounts.find((x) => x.key !== undefined && x.key === a.key);
 		if (existing) {
 			const mode = trackingMode(a);
 			if (existing.mode && existing.mode !== mode) {
