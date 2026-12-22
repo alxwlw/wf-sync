@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
 
 import type { Config } from '../src/config.ts';
 import { Connector } from '../src/connectors/base.ts';
@@ -159,6 +159,11 @@ function makeConfig(url: string, dir: string): Config {
 	};
 }
 
+/** Every operation below is from 2026, so each test also runs with ids past the retention term. */
+const NOW = new Date('2028-01-15T12:00:00Z');
+const DAY = 86_400_000;
+const daysFromNow = (days: number) => new Date(NOW.getTime() + days * DAY);
+
 describe('engine', () => {
 	const wf = fakeWealthfolio();
 	const dir = mkdtempSync(join(tmpdir(), 'wfsync-'));
@@ -168,9 +173,11 @@ describe('engine', () => {
 	const client = new WealthfolioClient(wf.url, 'pw', log);
 
 	beforeAll(() => {
+		setSystemTime(NOW);
 		process.env.WF_SYNC_LLAMA_URL = llama.url;
 	});
 	afterAll(() => {
+		setSystemTime();
 		wf.stop();
 		llama.stop();
 		delete process.env.WF_SYNC_LLAMA_URL;
@@ -452,7 +459,14 @@ describe('engine', () => {
 			holdings: new HoldingsSnapshot(),
 		});
 		const accountId = (key: string) => wf.db.accounts.find((a) => a.providerAccountId === key).id;
-		const run = (c: Connector) => new SyncEngine(config, state, client, log).run([c]);
+		// No pass over these cards may invent money: their one operation never changes.
+		const run = async (c: Connector) => {
+			const summary = await new SyncEngine(config, state, client, log).run([c]);
+			expect(
+				wf.db.activities.filter((x) => x.needsReview && x.idempotencyKey.startsWith('wfsync:cat')),
+			).toEqual([]);
+			return summary;
+		};
 		const connector = (id: string) => new CategorizingConnector(id, 'x', undefined, {}, ctx());
 
 		test('a card joins the reports before its operations arrive, a jar and others stay out', async () => {
@@ -534,6 +548,104 @@ describe('engine', () => {
 			await run(c);
 			expect(wf.db.spending.accountIds).toContain(accountId('cat4-card'));
 			expect(wf.db.rules.length).toBe(rules + 1);
+		});
+	});
+
+	describe('operation ids', () => {
+		afterEach(() => {
+			setSystemTime(NOW);
+		});
+
+		const op = (
+			id: string,
+			daysAgo: number,
+			amount: string,
+			balanceAfter: string,
+		): CashTransaction => ({
+			id,
+			time: daysFromNow(-daysAgo),
+			amount,
+			currency: 'UAH',
+			balanceAfter,
+		});
+		const old = op('old', 200, '-100', '900');
+		const recent = op('recent', 1, '-50', '850');
+
+		/** One account with its own state file; each pass reads it anew, as after a restart. */
+		const account = (key: string) => {
+			const stateFile = join(dir, `${key}.json`);
+			const connector = new StaticConnector(key, 'x', undefined, {}, ctx());
+			return {
+				stateFile,
+				async pass(day: number, transactions: CashTransaction[]) {
+					setSystemTime(daysFromNow(day));
+					connector.accounts = [
+						{ key, name: key, currency: 'UAH', accountType: 'CASH', transactions },
+					];
+					const cfg = { ...config, stateFile };
+					const summary = await new SyncEngine(cfg, new State(stateFile), client, log).run([
+						connector,
+					]);
+					expect(summary.failed).toEqual([]);
+				},
+				records: () =>
+					wf.db.activities
+						.filter((x) => x.idempotencyKey.startsWith(`wfsync:${key}:`))
+						.map((x) => x.sourceRecordId),
+				book: () =>
+					(
+						new State(stateFile).connector(key).books as Record<
+							string,
+							{ ids: Record<string, number>; balance: string }
+						>
+					)[key]!,
+			};
+		};
+
+		test('an operation past the term is booked once, however often the source returns it', async () => {
+			const card = account('ids-repeat');
+			for (const day of [0, 1, 2]) await card.pass(day, [old, recent]);
+
+			expect(card.records()).toEqual(['opening', 'old', 'recent']);
+			expect(card.book().balance).toBe('850');
+		});
+
+		test('an id lives while the source returns the operation, whatever the gap between runs', async () => {
+			const card = account('ids-gap');
+			// Days 100 → 250: the daemon was off for longer than the term.
+			for (const day of [0, 100, 250, 251]) await card.pass(day, [old, recent]);
+
+			expect(card.records()).toEqual(['opening', 'old', 'recent']);
+		});
+
+		test('an id the source stopped returning is dropped 120 days later', async () => {
+			const card = account('ids-drop');
+			await card.pass(0, [op('gone', 119, '-100', '900'), recent]);
+			await card.pass(120, [recent]);
+			expect(Object.keys(card.book().ids).sort()).toEqual(['gone', 'recent']);
+
+			await card.pass(121, [recent]);
+			expect(Object.keys(card.book().ids)).toEqual(['recent']);
+			expect(card.records()).toEqual(['opening', 'gone', 'recent']);
+		});
+
+		test('ids from a state file of the previous version still dedupe', async () => {
+			const card = account('ids-upgrade');
+			const known = op('old', 119, '-100', '900');
+			// The previous version stored the time of the operation itself.
+			const previous = new State(card.stateFile);
+			previous.connector('ids-upgrade').books = {
+				'ids-upgrade': {
+					ids: { old: Math.floor(known.time.getTime() / 1000) },
+					balance: '900',
+				},
+			};
+			previous.save();
+			// The previous code dropped the id at the end of the day 5 pass, so day 6 tells them apart.
+			for (const day of [0, 5, 6]) await card.pass(day, [known]);
+
+			expect(card.records()).toEqual([]);
+			expect(card.book().balance).toBe('900');
 		});
 	});
 });
