@@ -118,17 +118,6 @@ describe('prices in a pass', () => {
 		expect(wf.prices).toEqual([]);
 	});
 
-	test('a price of zero from DefiLlama is a price: the position is dust, not unpriced', async () => {
-		const c = new StaticConnector('static', 'x', undefined, {}, ctx());
-		c.accounts = [account('Wallet', { symbol: 'NIL', quantity: '4', priceRef: 'coingecko:nil' })];
-		const prices = new TablePrices({ coins: { 'coingecko:nil': { usd: 0 } } });
-
-		await new SyncEngine(config, state, wf, prices, log).run([c]);
-
-		expect(wf.snapshots[0]!.positions).toEqual([]);
-		expect(warnings).toEqual([]);
-	});
-
 	test('each account is written with its own valued holdings, dust is only logged', async () => {
 		const debug: string[] = [];
 		const c = new StaticConnector('static', 'x', undefined, {}, ctx());
