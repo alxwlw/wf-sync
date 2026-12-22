@@ -60,8 +60,11 @@ export class HoldingsSnapshot {
 export interface CashTransaction {
 	/**
 	 * Stable unique id from the source — used for deduplication. It is remembered while the
-	 * source keeps returning the operation and for 120 days after the last such pass; an
-	 * operation that comes back after a longer break is counted a second time.
+	 * source keeps returning the operation and for at least 120 days after the last such pass.
+	 * An operation that comes back after its id was dropped is not written again (its
+	 * `idempotencyKey` stops it), but its amount is added to the balance again, and the next
+	 * check against the source's balance writes a false adjustment of the opposite sign,
+	 * flagged needs review.
 	 */
 	id: string;
 	time: Date;
