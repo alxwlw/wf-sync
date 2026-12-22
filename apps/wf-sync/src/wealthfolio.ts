@@ -2,7 +2,7 @@
 
 import type { Entry, HeldEntry } from './book.ts';
 import type { Dec } from './decimal.ts';
-import type { AccountData, QuoteMode, SpendingRule, TrackingMode } from './models.ts';
+import type { AccountData, Money, QuoteMode, SpendingRule, TrackingMode } from './models.ts';
 
 export type AccountRef = Pick<AccountData, 'key' | 'currency'>;
 
@@ -26,6 +26,23 @@ export interface StoredPosition {
 	assetId: string;
 	symbol: string;
 	quantity: Dec;
+}
+
+export interface Category {
+	id: string;
+	name: string;
+	parentId?: string;
+}
+
+export interface Charge {
+	/** Missing when the record has no spending category. */
+	categoryId?: string;
+	/** YYYY-MM-DD, the day Wealthfolio keeps. */
+	date: string;
+	/** What left the account, without a sign. */
+	charged: Money;
+	/** CashTransaction.original of the operation, signed as it was. */
+	original?: Money;
 }
 
 /** Wealthfolio has at least one of the records already; nothing of the batch was written. */
@@ -63,4 +80,8 @@ export interface Wealthfolio {
 	/** Rules apply to operations of joined accounts, when they arrive. Joining twice is fine. */
 	joinSpendingReports(accountId: string): Promise<void>;
 	putSpendingRule(rule: SpendingRule): Promise<void>;
+
+	categories(): Promise<Category[]>;
+	/** Money spent, own transfers excluded. A parent category does not include its children. */
+	charges(categoryIds: string[], since: Date): Promise<Charge[]>;
 }

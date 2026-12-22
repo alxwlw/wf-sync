@@ -16,6 +16,8 @@ import {
 import {
 	type AccountRef,
 	AlreadyRecorded,
+	type Category,
+	type Charge,
 	type StoredAccount,
 	type StoredAsset,
 	type StoredPosition,
@@ -68,6 +70,8 @@ const DUPLICATE = /duplicate|unique constraint|idempotency/i;
 
 const SEARCH_PAGE_SIZE = 500;
 const SEARCH_PAGES = 200;
+const CHARGE_PAGE_SIZE = 200;
+const SPENDING_TAXONOMY = 'spending_categories';
 
 const CASH_IN = new Set(['CREDIT', 'DEPOSIT', 'TRANSFER_IN', 'INTEREST', 'DIVIDEND']);
 const CASH_OUT = new Set(['WITHDRAWAL', 'TRANSFER_OUT', 'FEE', 'TAX']);
@@ -81,6 +85,22 @@ export function originalOf(activity: unknown): Money | undefined {
 	const amount = str(path(activity, 'metadata', ORIGINAL_AMOUNT));
 	const currency = str(path(activity, 'metadata', ORIGINAL_CURRENCY));
 	return amount === undefined || currency === undefined ? undefined : { amount, currency };
+}
+
+/** A row of the cash activity search as a charge. */
+export function chargeOf(item: unknown): Charge {
+	const assignment = arr(path(item, 'assignments')).find(
+		(a) => path(a, 'taxonomyId') === SPENDING_TAXONOMY,
+	);
+	return {
+		categoryId: str(path(assignment, 'categoryId')),
+		date: (str(path(item, 'activityDate')) ?? '').slice(0, 10),
+		charged: {
+			amount: abs(str(path(item, 'amount')) ?? '0'),
+			currency: str(path(item, 'currency')) ?? '?',
+		},
+		original: originalOf(item),
+	};
 }
 
 /** The signed amount by which a stored activity moves cash: only a POSTED one of these types does. */
@@ -278,28 +298,41 @@ export class WealthfolioClient implements Wealthfolio {
 		await this.call<unknown>('POST', '/spending/rules/upsert', {
 			...rule,
 			matchType: 'regex',
-			taxonomyId: 'spending_categories',
+			taxonomyId: SPENDING_TAXONOMY,
 			activityType: 'WITHDRAWAL',
 			priority: -100,
 			isGlobal: true,
 		});
 	}
 
-	async spendingCategories(): Promise<{ id: string; name: string; parentId?: string | null }[]> {
+	async categories(): Promise<Category[]> {
 		const res = await this.call<{
 			categories: { id: string; name: string; parentId?: string | null }[];
-		}>('GET', '/taxonomies/spending_categories');
-		return res.categories;
+		}>('GET', `/taxonomies/${SPENDING_TAXONOMY}`);
+		return res.categories.map((c) => ({
+			id: c.id,
+			name: c.name,
+			parentId: c.parentId || undefined,
+		}));
 	}
 
-	searchCashActivities(request: {
-		categoryIds: string[];
-		activityTypes: string[];
-		startDate: string;
-		offset: number;
-		limit: number;
-	}): Promise<{ items: unknown[] }> {
-		return this.call('POST', '/spending/cash-activities/search', request);
+	async charges(categoryIds: string[], since: Date): Promise<Charge[]> {
+		const charges: Charge[] = [];
+		for (let offset = 0; ; offset += CHARGE_PAGE_SIZE) {
+			const { items } = await this.call<{ items: unknown[] }>(
+				'POST',
+				'/spending/cash-activities/search',
+				{
+					categoryIds,
+					activityTypes: ['WITHDRAWAL'],
+					startDate: since.toISOString(),
+					offset,
+					limit: CHARGE_PAGE_SIZE,
+				},
+			);
+			for (const item of items) charges.push(chargeOf(item));
+			if (items.length < CHARGE_PAGE_SIZE) return charges;
+		}
 	}
 
 	// --- assets -----------------------------------------------------------------

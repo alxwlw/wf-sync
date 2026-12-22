@@ -6,23 +6,9 @@
  */
 
 import { abs, add, type Dec, toNumber } from './decimal.ts';
-import { arr, path, str } from './json.ts';
-import { originalOf } from './wealthfolio-http.ts';
+import type { Charge, Wealthfolio } from './wealthfolio.ts';
 
 const MONTHS_BACK = 11;
-const PAGE = 200;
-const TAXONOMY = 'spending_categories';
-
-export interface ReportSource {
-	spendingCategories(): Promise<{ id: string; name: string; parentId?: string | null }[]>;
-	searchCashActivities(request: {
-		categoryIds: string[];
-		activityTypes: string[];
-		startDate: string;
-		offset: number;
-		limit: number;
-	}): Promise<{ items: unknown[] }>;
-}
 
 interface Row {
 	name: string;
@@ -32,11 +18,11 @@ interface Row {
 }
 
 export async function spendingReport(
-	wf: ReportSource,
+	wf: Pick<Wealthfolio, 'categories' | 'charges'>,
 	category: string,
 	now = new Date(),
 ): Promise<string> {
-	const categories = await wf.spendingCategories();
+	const categories = await wf.categories();
 	const tops = categories.filter((c) => !c.parentId);
 	const top = tops.find((c) => c.name.toLowerCase() === category.toLowerCase());
 	if (!top) {
@@ -46,22 +32,13 @@ export async function spendingReport(
 	const family = categories.filter((c) => c.id === top.id || c.parentId === top.id);
 	const names = new Map(family.map((c) => [c.id, c.name]));
 
-	const startDate = new Date(
-		Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - MONTHS_BACK, 1),
-	).toISOString();
+	const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - MONTHS_BACK, 1));
+	const charges = await wf.charges(
+		family.map((c) => c.id),
+		since,
+	);
 	const rows = new Map<string, Row>();
-	for (let offset = 0; ; offset += PAGE) {
-		const { items } = await wf.searchCashActivities({
-			// The search doesn't roll a parent up to its children.
-			categoryIds: family.map((c) => c.id),
-			activityTypes: ['WITHDRAWAL'],
-			startDate,
-			offset,
-			limit: PAGE,
-		});
-		for (const item of items) addCharge(rows, names, top.name, item);
-		if (items.length < PAGE) break;
-	}
+	for (const charge of charges) addCharge(rows, names, top.name, charge);
 	if (!rows.size) return `${top.name}: no charges in ${MONTHS_BACK + 1} months`;
 	return format(top.name, [...rows.values()], now);
 }
@@ -70,18 +47,16 @@ function addCharge(
 	rows: Map<string, Row>,
 	names: Map<string, string>,
 	fallback: string,
-	item: unknown,
+	charge: Charge,
 ): void {
-	const assignment = arr(path(item, 'assignments')).find((a) => path(a, 'taxonomyId') === TAXONOMY);
-	const name = names.get(str(path(assignment, 'categoryId')) ?? '') ?? fallback;
+	const name = names.get(charge.categoryId ?? '') ?? fallback;
 	// A foreign charge stays in the vendor's currency. In the card's own currency what left the
 	// card can differ from the bank's operation amount, and only the former matches the statement.
-	const card = str(path(item, 'currency')) ?? '?';
-	const original = originalOf(item);
-	const foreign = original?.currency === card ? undefined : original;
-	const amount = abs(foreign?.amount ?? str(path(item, 'amount')) ?? '0');
-	const currency = foreign?.currency ?? card;
-	const month = (str(path(item, 'activityDate')) ?? '').slice(0, 7);
+	const { charged, original } = charge;
+	const foreign = original?.currency === charged.currency ? undefined : original;
+	const amount = abs(foreign?.amount ?? charged.amount);
+	const currency = foreign?.currency ?? charged.currency;
+	const month = charge.date.slice(0, 7);
 
 	const key = `${currency} ${name}`;
 	const row: Row = rows.get(key) ?? {

@@ -4,9 +4,10 @@ import type { Entry } from '../src/book.ts';
 import { HttpError } from '../src/http.ts';
 import { createLogger } from '../src/log.ts';
 import type { AccountData, CashTransaction } from '../src/models.ts';
-import { originalOf, toActivity, WealthfolioClient } from '../src/wealthfolio-http.ts';
+import { chargeOf, originalOf, toActivity, WealthfolioClient } from '../src/wealthfolio-http.ts';
 import { AlreadyRecorded } from '../src/wealthfolio.ts';
 import { type Handler, json, mockServer } from './helpers.ts';
+import { storedActivity } from './wealthfolio-server.ts';
 
 const account = { key: 'bank:card', currency: 'UAH' };
 const time = new Date('2026-10-01T10:00:00Z');
@@ -159,6 +160,39 @@ describe('originalOf', () => {
 			expect(originalOf({ metadata })).toBeUndefined();
 		},
 	);
+});
+
+describe('chargeOf', () => {
+	const original = { amount: '-4', currency: 'USD' };
+	const row = {
+		...storedActivity(convert(operation('-168', { original }))),
+		assignments: [
+			{ taxonomyId: 'other', categoryId: 'cat_x' },
+			{ taxonomyId: 'spending_categories', categoryId: 'cat_infra' },
+		],
+	};
+
+	test('a stored operation reads back', () => {
+		expect(chargeOf(row)).toEqual({
+			categoryId: 'cat_infra',
+			date: '2026-10-01',
+			charged: { amount: '168', currency: 'UAH' },
+			original,
+		});
+	});
+
+	test('a record without an amount, a currency and a category', () => {
+		const bare = { activityDate: '2026-10-01T10:00:00Z', amount: null, currency: null };
+		expect(chargeOf(bare)).toEqual({
+			date: '2026-10-01',
+			charged: { amount: '0', currency: '?' },
+		});
+		expect(chargeOf({}).date).toBe('');
+	});
+
+	test('an amount entered by hand with a minus is a magnitude', () => {
+		expect(chargeOf({ ...row, amount: '-7' }).charged.amount).toBe('7');
+	});
 });
 
 describe('heldEntries', () => {
@@ -516,6 +550,46 @@ describe('the HTTP client', () => {
 			accountType: 'CASH',
 			currency: 'UAH',
 			...extra,
+		});
+
+		test('charges: reads every page', async () => {
+			const rows = Array.from({ length: 450 }, (_, i) => ({ amount: String(i) }));
+			handler = async (req) => {
+				const { offset, limit } = (await req.json()) as { offset: number; limit: number };
+				return json({ items: rows.slice(offset, offset + limit) });
+			};
+
+			const charges = await client().charges(['a', 'b'], new Date('2025-04-01T00:00:00Z'));
+
+			expect(charges).toHaveLength(450);
+			expect(charges.map((c) => c.charged.amount)).toEqual(rows.map((r) => r.amount));
+			expect(sent()).toEqual(Array(3).fill('POST /spending/cash-activities/search'));
+			expect(bodies()).toEqual(
+				[0, 200, 400].map((offset) => ({
+					categoryIds: ['a', 'b'],
+					activityTypes: ['WITHDRAWAL'],
+					startDate: '2025-04-01T00:00:00.000Z',
+					offset,
+					limit: 200,
+				})),
+			);
+		});
+
+		test('categories: a top one has no parent', async () => {
+			answer({
+				categories: [
+					{ id: 'a', name: 'Null', parentId: null, color: 'red' },
+					{ id: 'b', name: 'Child', parentId: 'a' },
+					{ id: 'c', name: 'Empty', parentId: '' },
+				],
+			});
+
+			expect(await client().categories()).toEqual([
+				{ id: 'a', name: 'Null' },
+				{ id: 'b', name: 'Child', parentId: 'a' },
+				{ id: 'c', name: 'Empty' },
+			]);
+			expect(sent()).toEqual(['GET /taxonomies/spending_categories']);
 		});
 
 		test('accounts: the key of its own ones only, a mode only when chosen', async () => {
