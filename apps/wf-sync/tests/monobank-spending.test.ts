@@ -18,8 +18,8 @@ import { State } from '../src/state.ts';
 import { WealthfolioClient } from '../src/wealthfolio-http.ts';
 import { realWorld } from '../src/world-real.ts';
 import { makeConfig } from './engine-fakes.ts';
-import { NOW } from './fake-world.ts';
-import { ctx, json, mockServer, tableCells } from './helpers.ts';
+import { FakeWorld, fakeServer, NOW } from './fake-world.ts';
+import { ctx, json, tableCells } from './helpers.ts';
 import { fakeWealthfolio } from './wealthfolio-server.ts';
 import { TablePrices } from './table-prices.ts';
 
@@ -69,7 +69,7 @@ const STATEMENTS: Record<string, MonoStatementItem[]> = {
 
 describe('monobank statement to spending report', () => {
 	const wf = fakeWealthfolio();
-	const bank = mockServer((_req, url) => {
+	const bank = fakeServer((_req, url) => {
 		if (url.pathname === '/personal/client-info') return json({ accounts: CARDS });
 		const [, , , id, from, to] = url.pathname.split('/');
 		const items = STATEMENTS[id!]!.filter((x) => x.time >= Number(from) && x.time <= Number(to));
@@ -98,8 +98,8 @@ describe('monobank statement to spending report', () => {
 			'bank',
 			'monobank',
 			undefined,
-			{ token: 't', api_url: bank.url, min_interval_ms: 0, jars: false },
-			ctx(state.connector('bank')),
+			{ token: 't', jars: false },
+			ctx(state.connector('bank'), new FakeWorld({ servers: { 'api.monobank.ua': bank } })),
 		);
 		summary = await new SyncEngine(config, state, client, new TablePrices(), log).run([connector]);
 		table = await spendingReport(client, 'Bills', NOW);
@@ -107,7 +107,6 @@ describe('monobank statement to spending report', () => {
 	afterAll(() => {
 		setSystemTime();
 		wf.stop();
-		bank.stop();
 		rmSync(dir, { recursive: true, force: true });
 	});
 

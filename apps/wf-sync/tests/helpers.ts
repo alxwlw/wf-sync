@@ -1,11 +1,14 @@
 import type { ConnectorContext } from '../src/connectors/base.ts';
 import { createLogger, setLevel } from '../src/log.ts';
-import { realWorld } from '../src/world-real.ts';
 import type { World } from '../src/world.ts';
+import { FakeWorld } from './fake-world.ts';
 
 setLevel((process.env.LOG_LEVEL as any) ?? 'error');
 
-export function ctx(state: Record<string, any> = {}, world: World = realWorld): ConnectorContext {
+export function ctx(
+	state: Record<string, any> = {},
+	world: World = new FakeWorld(),
+): ConnectorContext {
 	return { state, world, log: createLogger('test'), saveState: () => {} };
 }
 
