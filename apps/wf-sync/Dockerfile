@@ -18,7 +18,7 @@ USER bun
 # Same layout as a checkout: config.yaml next to plugins/ and data/, so relative paths
 # in the config work in both places.
 ENV WF_SYNC_CONFIG=/app/config.yaml
-# Only 1 is unhealthy: 2 is a failed connector, which `status` names, and 3 means the first pass is still running.
+# Only 0, 2 and 3 are healthy: 2 is a failed connector, which `status` names, and 3 means the first pass is still running.
 HEALTHCHECK --interval=5m --timeout=30s --start-period=1m --start-interval=10s --retries=2 \
 	CMD bun src/cli.ts status; case $? in 0 | 2 | 3) exit 0 ;; *) exit 1 ;; esac
 ENTRYPOINT ["bun", "src/cli.ts"]
