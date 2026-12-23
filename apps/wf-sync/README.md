@@ -268,7 +268,8 @@ pauses with `this.sleep(ms)`: in a test it gets another `ctx.world` (`wf-sync` e
 and nothing goes out. Return a snapshot (`holdings`: positions + cash) or operations (`transactions` +
 `currentBalance`), never both: that is an error of the connector, and nothing of it is written on that
 pass. So are an account without a `key` and, in a snapshot, a position without a `symbol` or an amount
-that is not a number. The engine does accounts, assets, prices, dedupe, opening balance and reconciliation.
+that is not a number. Two accounts of a connector need different keys. The engine does accounts, assets,
+prices, dedupe, opening balance and reconciliation.
 `this.stored(key, init)` is persistent per-connector state (cursors); `onSynced()` runs after a successful
 write.
 

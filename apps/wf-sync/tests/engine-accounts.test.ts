@@ -97,10 +97,10 @@ describe('an account is a snapshot or operations', () => {
 	});
 
 	/** Returns the account as it is: StaticConnector would turn a null list into undefined. */
-	const plugin = (id: string, account: object) => {
+	const plugin = (id: string, ...accounts: object[]) => {
 		class Plugin extends Connector {
 			async fetch(): Promise<AccountData[]> {
-				return [account as AccountData];
+				return accounts as AccountData[];
 			}
 		}
 		return new Plugin(id, 'x', undefined, {}, ctx());
@@ -160,7 +160,7 @@ describe('an account is a snapshot or operations', () => {
 		accountType: 'CASH',
 		transactions: [{ ...operation, id: 'k1' }],
 	});
-	const NO_KEY = 'Account "Bad" has no key';
+	const NO_KEY = 'Account "Bad" has no key: it must be a non-empty string';
 	const NO_SYMBOL = 'Account "Bad" has a position without a symbol';
 	const noAmount = (of: string, value: string) =>
 		`Account "Bad": the amount of ${of} is not a number: ${value}`;
@@ -169,6 +169,7 @@ describe('an account is a snapshot or operations', () => {
 		['missing', undefined],
 		['null', null],
 		['empty', ''],
+		['numeric', 7],
 	])('a snapshot with a %s key fails its connector', async (label, key) => {
 		await rejects(plugin(`snapkey-${label}`, { ...holding('x', []), key }), NO_KEY);
 	});
@@ -177,6 +178,7 @@ describe('an account is a snapshot or operations', () => {
 		['missing', undefined],
 		['null', null],
 		['empty', ''],
+		['numeric', 7],
 	])('operations with a %s key fail their connector', async (label, key) => {
 		await rejects(plugin(`opskey-${label}`, operations(key)), NO_KEY);
 	});
@@ -209,6 +211,72 @@ describe('an account is a snapshot or operations', () => {
 	])('a snapshot without %s fails its connector', async (label, holdings) => {
 		const id = `without-${label}`;
 		await rejects(plugin(id, { ...snapshot(id, 'Bad'), holdings }), expect.any(String));
+	});
+
+	test.each([
+		['a number', 100],
+		['a list', ['5']],
+		['a Map', new Map([['USD', '5']])],
+		['null', null],
+	])('cash that is %s fails its connector', async (label, cash) => {
+		const id = `cash-${label}`;
+		await rejects(plugin(id, holding(id, [], cash)), 'Account "Bad" has no cash by currency');
+	});
+
+	/** Such an account would be created empty: a misspelt field reads as this. */
+	test('an account with neither a snapshot nor operations fails its connector', async () => {
+		const { holdings, ...rest } = snapshot('neither', 'Bad');
+		await rejects(
+			plugin('neither', { ...rest, holding: holdings }),
+			'Account "Bad" has neither holdings nor transactions',
+		);
+	});
+
+	test('an empty list of operations is an account of operations', async () => {
+		const s = await run([plugin('quiet', { ...operations('quiet'), transactions: [] })]);
+		expect(s.failed).toEqual([]);
+		expect(s.ok).toEqual(['quiet']);
+		expect(written('quiet').map((a) => a.mode)).toEqual(['TRANSACTIONS']);
+	});
+
+	const sameKey = (key: string) => `Account "Bad" has the key of another account: ${key}`;
+
+	test('two accounts of operations with one key fail their connector', async () => {
+		const second = { ...operations('twice-ops'), transactions: [{ ...operation, id: 'k2' }] };
+		await rejects(plugin('twice-ops', operations('twice-ops'), second), sameKey('twice-ops'));
+	});
+
+	test('two snapshots with one key fail their connector', async () => {
+		const account = holding('twice-held', []);
+		await rejects(plugin('twice-held', account, { ...account }), sameKey('twice-held'));
+	});
+
+	test('two connectors can use one key', async () => {
+		const s = await run([
+			plugin('first', snapshot('shared', 'Shared')),
+			plugin('second', snapshot('shared', 'Shared')),
+		]);
+		expect(s.failed).toEqual([]);
+		expect(s.ok).toEqual(['first', 'second']);
+	});
+
+	/** Wealthfolio takes a quantity as the arithmetic writes it: not a number, not padded text. */
+	test.each([
+		['a number', 2],
+		['padded', ' 2 '],
+	])('a quantity given as %s is written as plain text', async (label, quantity) => {
+		const id = `plain-${label}`;
+		const account = holding(id, [{ symbol: 'BTC', quantity }]);
+		const s = await run([plugin(id, account)]);
+		expect(s.failed).toEqual([]);
+		const [stored] = written(id);
+		expect(
+			wf.snapshots
+				.filter((x) => x.accountId === stored!.id)
+				.map((x) => x.positions.map((p) => p.quantity)),
+		).toEqual([['2']]);
+		// What the plugin returned stays as it was.
+		expect(account.holdings.positions).toEqual([{ symbol: 'BTC', quantity }]);
 	});
 
 	/** A Set can be walked like a list, but the valuation would not take it apart. */
@@ -250,18 +318,18 @@ describe('an account is a snapshot or operations', () => {
 		await rejects(plugin('order-cash', bad), noAmount('BTC', 'x'));
 	});
 
-	test('a numeric key, numbers, a negative and an empty amount are accepted', async () => {
+	test('numbers, a negative and an empty amount are accepted', async () => {
 		const positions = [
 			{ symbol: 'BTC', quantity: 2 },
 			{ symbol: 'DEBT', quantity: '-3' },
 		];
-		const s = await run([
-			plugin('loose', { ...holding('x', positions, { USD: '', EUR: 4 }), key: 7 }),
-		]);
+		// A record without a prototype is a plain object too.
+		const cash = Object.assign(Object.create(null), { USD: '', EUR: 4 });
+		const s = await run([plugin('loose', holding('loose', positions, cash))]);
 		expect(s.failed).toEqual([]);
 		expect(s.ok).toEqual(['loose']);
-		const account = wf.stored.find((a) => String(a.key) === '7')!;
-		expect(wf.snapshots.filter((x) => x.accountId === account.id)).toMatchObject([
+		const [account] = written('loose');
+		expect(wf.snapshots.filter((x) => x.accountId === account!.id)).toMatchObject([
 			{ cash: { EUR: '4' } },
 		]);
 	});

@@ -9,7 +9,7 @@
  */
 
 import type { Config } from './config.ts';
-import { type Dec, isZero, toNumber } from './decimal.ts';
+import { type Dec, fromFixed, isZero, toFixed, toNumber } from './decimal.ts';
 import { HoldingsSnapshot, type Position, type QuoteMode } from './models.ts';
 import type { AssetState } from './state.ts';
 import { isUsdStable } from './symbols.ts';
@@ -210,7 +210,8 @@ function normalize(
 		} else if (!prices.has(symbol)) {
 			prices.set(symbol, usd);
 		}
-		holdings.addPosition({ ...p, symbol });
+		// Written as the arithmetic writes it: Wealthfolio refuses a number and a padded string.
+		holdings.addPosition({ ...p, symbol, quantity: fromFixed(toFixed(p.quantity)) });
 	}
 	return { holdings, dust, unpriced };
 }
