@@ -36,7 +36,7 @@ const PAGE_LIMIT = 500;
 const TRANSFER_MCC = 4829;
 const PAIR_WINDOW_S = 60; // the two legs of a move between own cards land a second apart at most
 
-export const CURRENCIES: Record<number, string> = {
+const CURRENCIES: Record<number, string> = {
 	980: 'UAH',
 	840: 'USD',
 	978: 'EUR',
@@ -62,7 +62,7 @@ export interface MonoAccount {
 	iban?: string;
 }
 
-export interface MonoJar {
+interface MonoJar {
 	id: string;
 	title: string;
 	currencyCode: number;
@@ -96,7 +96,7 @@ export class MonobankConnector extends Connector {
 	private pendingCursors: Record<string, number> = {};
 
 	private get categories(): boolean {
-		return this.optional<boolean>('categories', true);
+		return this.flag('categories', true);
 	}
 
 	override spendingRules(): SpendingRule[] {
@@ -131,6 +131,9 @@ export class MonobankConnector extends Connector {
 	}
 
 	async fetch(): Promise<AccountData[]> {
+		// Both before the first request: a typo must not show after minutes of rate-limit pauses.
+		const withJars = this.flag('jars', true);
+		const categories = this.categories;
 		const info = await this.api<{ accounts: MonoAccount[]; jars?: MonoJar[] }>(
 			'/personal/client-info',
 		);
@@ -167,12 +170,14 @@ export class MonobankConnector extends Connector {
 				currency,
 				accountType: 'CASH',
 				group: 'Banks',
-				transactions: items.map((it) => this.toTransaction(it, acc, currency, pairs.get(it.id))),
+				transactions: items.map((it) =>
+					this.toTransaction(it, acc, currency, categories, pairs.get(it.id)),
+				),
 				currentBalance: fromUnits(acc.balance - acc.creditLimit, 2),
 			});
 		}
 
-		if (this.optional<boolean>('jars', true)) {
+		if (withJars) {
 			for (const jar of info.jars ?? []) {
 				const currency = CURRENCIES[jar.currencyCode] ?? String(jar.currencyCode);
 				const snap = new HoldingsSnapshot();
@@ -220,6 +225,7 @@ export class MonobankConnector extends Connector {
 		it: MonoStatementItem,
 		acc: MonoAccount,
 		currency: string,
+		categories: boolean,
 		pairGroup?: string,
 	): CashTransaction {
 		const isOwnTransfer =
@@ -232,7 +238,7 @@ export class MonobankConnector extends Connector {
 			time: new Date(it.time * 1000),
 			amount: fromUnits(it.amount, 2),
 			currency,
-			description: this.categories ? `${note} ${mccTag(it.mcc)}` : note,
+			description: categories ? `${note} ${mccTag(it.mcc)}` : note,
 			balanceAfter: fromUnits(it.balance - acc.creditLimit, 2),
 			transfer: isOwnTransfer
 				? { group: pairGroup ?? `monobank:${Math.floor(it.time / 60)}:${Math.abs(it.amount)}` }
@@ -289,7 +295,7 @@ function pairOwnTransfers(statements: MonoStatementItem[][]): Map<string, string
 	return groups;
 }
 
-export function matchesAccount(a: MonoAccount, filter: string): boolean {
+function matchesAccount(a: MonoAccount, filter: string): boolean {
 	const f = filter.replace(/\s/g, '');
 	return (
 		a.id === f ||

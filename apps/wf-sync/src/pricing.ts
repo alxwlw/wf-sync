@@ -9,7 +9,7 @@
  */
 
 import type { Config } from './config.ts';
-import { type Dec, isZero, toNumber } from './decimal.ts';
+import { type Dec, fromFixed, isZero, toFixed, toNumber } from './decimal.ts';
 import { HoldingsSnapshot, type Position, type QuoteMode } from './models.ts';
 import type { AssetState } from './state.ts';
 import { isUsdStable } from './symbols.ts';
@@ -20,7 +20,7 @@ const DAY_MS = 24 * HOUR_MS;
 /** A new MARKET asset gets this long to receive its first market quote. */
 export const FIRST_QUOTE_WAIT_MS = 6 * HOUR_MS;
 /** A market quote older than this is reported. The asset stays with Wealthfolio: a provider outage is not a reason to switch. */
-export const STALE_QUOTE_MS = 4 * DAY_MS;
+const STALE_QUOTE_MS = 4 * DAY_MS;
 
 /** USD prices as the outside world gives them. Neither call fails: what could not be read is logged and left out. */
 export interface PriceSource {
@@ -210,7 +210,8 @@ function normalize(
 		} else if (!prices.has(symbol)) {
 			prices.set(symbol, usd);
 		}
-		holdings.addPosition({ ...p, symbol });
+		// Written as the arithmetic writes it: Wealthfolio refuses a number and a padded string.
+		holdings.addPosition({ ...p, symbol, quantity: fromFixed(toFixed(p.quantity)) });
 	}
 	return { holdings, dust, unpriced };
 }

@@ -6,8 +6,9 @@
  *   api_key               — free at https://developers.zerion.io
  *   address | addresses   — 0x… or base58 Solana addresses (one Wealthfolio account each)
  *
- * Zerion's trash filter takes out most airdropped spam; what gets past it has no price and is
- * dropped here. Debt is not counted: a Holdings account has no negative quantities.
+ * Zerion's trash filter takes out most airdropped spam. Of what gets past it, only an unverified
+ * token with no price is dropped here: a verified one stays for the engine to price.
+ * Debt is not counted: a Holdings account has no negative quantities.
  */
 
 import { isZero } from '../decimal.ts';

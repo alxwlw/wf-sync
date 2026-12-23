@@ -71,12 +71,11 @@ describe('exchanges', () => {
 	});
 
 	test('kraken staking suffixes collapse', async () => {
-		const { ex } = exchange('kraken', {
-			default: { 'ETH2.S': 1, ETH: 0.5, 'DOT.S': 10, 'USD.HOLD': 20, XBT: 0.01 },
-		});
+		const held = { 'ETH2.S': 1, ETH: 0.5, 'DOT.S': 10, 'USD.HOLD': 20 };
+		const { ex } = exchange('kraken', { default: { ...held, XBT: 0.01, 'XBT.M': 0.02, XDG: 5 } });
 		const [acc] = await ex.fetch();
 		const pos = Object.fromEntries(acc!.holdings!.positions.map((p) => [p.symbol, p.quantity]));
-		expect(pos).toEqual({ ETH: '1.5', DOT: '10', BTC: '0.01' });
+		expect(pos).toEqual({ ETH: '1.5', DOT: '10', BTC: '0.03', DOGE: '5' });
 		expect(acc!.holdings!.cash).toEqual({ USD: '20' });
 	});
 

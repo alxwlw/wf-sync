@@ -77,7 +77,7 @@ export function settle(
 	}
 
 	for (const t of txns) {
-		if (t.id in (book?.ids ?? {})) continue;
+		if (Object.hasOwn(book?.ids ?? {}, t.id)) continue;
 		entries.push({ kind: 'operation', operation: t });
 		balance = add(balance, t.amount);
 	}

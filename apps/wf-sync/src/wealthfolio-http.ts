@@ -51,7 +51,6 @@ interface WfAsset {
 export interface NewWfActivity {
 	accountId: string;
 	activityType: string;
-	subtype?: string;
 	activityDate: string;
 	amount: string;
 	currency: string;
@@ -414,6 +413,7 @@ export class WealthfolioClient implements Wealthfolio {
 	}
 
 	async putQuote(assetId: string, usd: number, at: Date): Promise<void> {
+		// A small price goes as an exponent ("1.5e-7"): Wealthfolio 3.13.1 reads it, checked on a running server.
 		const px = String(usd);
 		await this.call<unknown>('PUT', `/market-data/quotes/${encodeURIComponent(assetId)}`, {
 			id: `${assetId}_wfsync`,

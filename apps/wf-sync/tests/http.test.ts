@@ -54,6 +54,33 @@ describe('request', () => {
 		},
 	);
 
+	test.each([429, 503])('a %i with a Retry-After of two minutes is waited out', async (code) => {
+		const { server, world } = inTurn(status(code, { 'retry-after': '120' }), status(200));
+
+		expect((await request(world, URL_)).status).toBe(200);
+		expect(server.calls).toHaveLength(2);
+		expect(world.waits).toEqual([120_000]);
+	});
+
+	test.each([
+		[429, '121'],
+		[429, '86400'],
+		[503, '121'],
+		[503, '86400'],
+	])('a %i with a Retry-After of %s s is returned at once', async (code, seconds) => {
+		const { server, world } = inTurn(
+			status(code, { 'retry-after': seconds }, 'come back later'),
+			status(200),
+		);
+
+		const res = await request(world, URL_);
+
+		expect(res.status).toBe(code);
+		expect(await res.text()).toBe('come back later');
+		expect(server.calls).toHaveLength(1);
+		expect(world.waits).toEqual([]);
+	});
+
 	test('a network failure is asked again the same way', async () => {
 		const { server, world } = inTurn(fail('first'), fail('second'), status(200));
 

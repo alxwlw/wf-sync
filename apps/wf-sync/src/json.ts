@@ -5,7 +5,7 @@
 
 export type JsonObject = Record<string, unknown>;
 
-export const isObject = (v: unknown): v is JsonObject =>
+const isObject = (v: unknown): v is JsonObject =>
 	typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** `v` as an object, or `{}`. */
@@ -38,6 +38,13 @@ export function path(v: unknown, ...keys: string[]): unknown {
 		cur = cur[k];
 	}
 	return cur;
+}
+
+/** A yes or a no: a boolean, or the word as a `${NAME}` value brings it. */
+export function bool(v: unknown): boolean | undefined {
+	if (typeof v === 'boolean') return v;
+	const word = typeof v === 'string' ? v.trim().toLowerCase() : undefined;
+	return word === 'true' ? true : word === 'false' ? false : undefined;
 }
 
 export const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));

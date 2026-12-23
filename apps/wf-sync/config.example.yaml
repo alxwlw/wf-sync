@@ -1,4 +1,6 @@
 # wf-sync config. Secrets come from environment variables (${NAME}); put them in .env.
+# A yes-or-no setting is true or false, also when it comes from a variable;
+# empty means the default, anything else is an error.
 
 wealthfolio:
   url: http://wealthfolio:8088 # self-hosted Wealthfolio (web/server mode)

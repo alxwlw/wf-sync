@@ -15,7 +15,7 @@
 import { fromFixed, isZero, toFixed } from '../decimal.ts';
 import { arr, errorMessage, path, str } from '../json.ts';
 import { type AccountData, HoldingsSnapshot } from '../models.ts';
-import { isFiat, normalizeSymbol } from '../symbols.ts';
+import { isFiat } from '../symbols.ts';
 import type { ExchangeClient } from '../world.ts';
 import { Connector } from './base.ts';
 
@@ -40,6 +40,19 @@ const PRETTY: Record<string, string> = {
 	whitebit: 'WhiteBIT',
 };
 
+/** Normalize exchange-specific wrappers to the underlying asset. */
+function normalizeSymbol(exchange: string, code: string): string {
+	let c = code.toUpperCase().trim();
+	if (exchange === 'kraken') {
+		// Kraken staking/earn sub-balances: "DOT.S", "ETH2.S", "SOL.F", "USD.HOLD", "XBT.M".
+		c = c.split('.')[0] ?? c;
+		if (c === 'ETH2') c = 'ETH';
+		if (c === 'XBT') c = 'BTC';
+		if (c === 'XDG') c = 'DOGE';
+	}
+	return c;
+}
+
 export class ExchangeConnector extends Connector {
 	private exchange?: ExchangeClient;
 
@@ -63,7 +76,7 @@ export class ExchangeConnector extends Connector {
 		const ex = this.client();
 		const id = this.exchangeId;
 		const wallets = this.optional<(string | null)[]>('wallets', DEFAULT_WALLETS[id] ?? [null]);
-		const earn = this.optional<boolean>('earn', true);
+		const earn = this.flag('earn', true);
 
 		const totals = new Map<string, bigint>();
 		const put = (code: string, amount: unknown) => {
@@ -176,5 +189,3 @@ export class ExchangeConnector extends Connector {
 		return `${n} asset(s)${cash ? `, cash: ${cash}` : ''}`;
 	}
 }
-
-export { DEFAULT_WALLETS };

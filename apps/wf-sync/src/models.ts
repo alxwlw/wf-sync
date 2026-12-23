@@ -56,11 +56,6 @@ export class HoldingsSnapshot {
 	addCash(currency: string, amount: Dec): void {
 		this.cash[currency] = add(this.cash[currency] ?? '0', amount);
 	}
-
-	merge(other: HoldingsSnapshot): void {
-		for (const p of other.positions) this.addPosition(p);
-		for (const [ccy, amt] of Object.entries(other.cash)) this.addCash(ccy, amt);
-	}
 }
 
 /** A signed amount in a currency of its own. */

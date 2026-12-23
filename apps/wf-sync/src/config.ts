@@ -4,7 +4,7 @@ import { dirname, isAbsolute, resolve } from 'node:path';
 
 import { parse } from 'yaml';
 
-import { arr, num, obj, str } from './json.ts';
+import { arr, bool, num, obj, str } from './json.ts';
 
 export class ConfigError extends Error {}
 
@@ -54,7 +54,8 @@ export function expandEnv(
 ): unknown {
 	return mapStrings(value, (text) =>
 		text.replace(ENV_RE, (_m, name: string, def?: string) => {
-			const v = env[name];
+			// An environment is an object: `${constructor}` must not reach what every object has.
+			const v = Object.hasOwn(env, name) ? env[name] : undefined;
 			if (v !== undefined) return v;
 			if (def !== undefined) return def;
 			throw new ConfigError(`Environment variable ${name} is not set`);
@@ -88,17 +89,32 @@ export function parseConfig(text: string, baseDir: string, env = process.env): C
 
 /**
  * The references of a config, after it passed the rules of `parseConfig` with every `${…}` standing for
- * itself. The values aren't needed. References are compared as written, so a repeated `id` that only shows
- * after substitution is not found, whether the values decide it or not (`${A}` and `${A:-x}`). One
- * `NAME=value` per variable instead would make the ids `${A:-x}` and `${A:-y}` one and refuse them.
+ * itself. A yes-or-no setting that holds one is the exception: it is not judged here. The values aren't
+ * needed. References are compared as written, so a repeated `id` that only shows after substitution is
+ * not found, whether the values decide it or not (`${A}` and `${A:-x}`). One `NAME=value` per variable
+ * instead would make the ids `${A:-x}` and `${A:-y}` one and refuse them.
  */
 export function checkConfig(text: string): EnvReference[] {
-	configFrom(parse(text), '.');
+	configFrom(parse(text), '.', true);
 	return envReferences(text);
 }
 
-/** The rules of a config, over its YAML with the variables already in place. */
-function configFrom(value: unknown, baseDir: string): Config {
+/**
+ * A yes-or-no setting. `checkConfig` reads the config with its references in place, so it cannot
+ * judge a value that holds a `${…}`. After substitution such a value is left over (a nested default,
+ * a variable that holds `${X}`) and is neither a yes nor a no.
+ */
+function setting(value: unknown, where: string, fallback: boolean, unfilled: boolean): boolean {
+	if (value === undefined || value === null || value === '') return fallback;
+	// Not `ENV_RE.test`: with the `g` flag it starts where the call before it stopped.
+	if (unfilled && typeof value === 'string' && value.search(ENV_RE) !== -1) return fallback;
+	const answer = bool(value);
+	if (answer === undefined) throw new ConfigError(`${where} must be true or false`);
+	return answer;
+}
+
+/** The rules of a config, over its YAML. `unfilled`: the variables are not in place yet. */
+function configFrom(value: unknown, baseDir: string, unfilled = false): Config {
 	const raw = obj(value);
 	const wf = obj(raw.wealthfolio);
 	const url = (str(wf.url) ?? '').replace(/\/+$/, '');
@@ -116,7 +132,7 @@ function configFrom(value: unknown, baseDir: string): Config {
 			id,
 			type,
 			name: str(c.name) || undefined,
-			enabled: c.enabled !== false,
+			enabled: setting(c.enabled, `connectors[${i}].enabled`, true, unfilled),
 			options: Object.fromEntries(Object.entries(c).filter(([k]) => !RESERVED.has(k))),
 		};
 	});
@@ -135,7 +151,7 @@ function configFrom(value: unknown, baseDir: string): Config {
 		intervalMinutes: num(raw.interval_minutes) ?? 60,
 		stateFile: abs(str(raw.state_file) ?? 'state.json'),
 		minValueUsd: num(raw.min_value_usd) ?? 1,
-		stablecoinsAsCash: raw.stablecoins_as_cash !== false,
+		stablecoinsAsCash: setting(raw.stablecoins_as_cash, 'stablecoins_as_cash', true, unfilled),
 		pluginsDir: pluginsDir ? abs(pluginsDir) : undefined,
 		pricing: {
 			manualSymbols: arr(pricing.manual_symbols)

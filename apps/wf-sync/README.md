@@ -254,7 +254,12 @@ connectors:
   - id: my-bank
     type: ./my-bank.ts # or ./my-bank.ts#NamedExport
     token: ${MY_BANK_TOKEN} # this.opt('token')
+    savings: ${SAVINGS:-true} # this.flag('savings', true)
 ```
+
+Read options with `this.opt('x')` (a required string), `this.flag('x', true)` (yes or no: `true` or `false`,
+also from a variable, an empty value takes the default, anything else is an error) and
+`this.optional('x', fallback)` (anything else).
 
 `import … from 'wf-sync'` works from any folder: wf-sync registers the module before loading plugins. It
 exports `Connector`, `HoldingsSnapshot` and decimal helpers (`add`, `fromUnits`, …). A connector reaches the
@@ -262,7 +267,9 @@ network with `this.http` (JSON) or `this.request` (the response as it is), reads
 pauses with `this.sleep(ms)`: in a test it gets another `ctx.world` (`wf-sync` exports its type, `World`),
 and nothing goes out. Return a snapshot (`holdings`: positions + cash) or operations (`transactions` +
 `currentBalance`), never both: that is an error of the connector, and nothing of it is written on that
-pass. The engine does accounts, assets, prices, dedupe, opening balance and reconciliation.
+pass. So are an account without a `key` and, in a snapshot, a position without a `symbol` or an amount
+that is not a number. Two accounts of a connector need different keys. The engine does accounts, assets,
+prices, dedupe, opening balance and reconciliation.
 `this.stored(key, init)` is persistent per-connector state (cursors); `onSynced()` runs after a successful
 write.
 

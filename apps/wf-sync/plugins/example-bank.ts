@@ -7,7 +7,7 @@
  *     - id: my-bank
  *       type: ./example-bank.ts      # file in plugins_dir; "#ExportName" for a named export
  *       name: My bank
- *       balance: 1000                # any options → this.optional()/this.opt()
+ *       balance: 1000                # any options → this.optional()/this.opt(); yes or no → this.flag()
  *       currency: EUR
  *
  * Return HOLDINGS accounts (a balance snapshot: `holdings`) or TRANSACTIONS
