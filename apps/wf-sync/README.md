@@ -80,8 +80,8 @@ image lists the names that `config.yaml` refers to (`wf-sync env`), and the roll
 compose it deploys. `--check` refuses and names every `${NAME}` without a value; a `${NAME:-default}` without
 one keeps its default. A `${NAME}` that isn't set stops the whole config from loading, not only that
 connector. `--check` also refuses a config that the daemon would not start with, such as a connector without a
-`type` or two connectors with one `id`; what depends on the values, like two variables that hold the same
-`id`, shows only when the daemon starts.
+`type` or two connectors with one `id`. References are compared as written, so a repeated `id` that only
+shows after substitution is not found: it shows when the daemon starts.
 
 ## Without Docker
 

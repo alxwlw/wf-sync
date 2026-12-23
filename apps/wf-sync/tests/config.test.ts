@@ -128,6 +128,11 @@ describe('checkConfig', () => {
 		expect(checkConfig(text)).toEqual([{ name: 'A', required: false }]);
 	});
 
+	test('one id written two ways is not found', () => {
+		const text = `${URL}\nconnectors: [{ id: '\${A}', type: manual }, { id: '\${A:-x}', type: manual }]`;
+		expect(checkConfig(text)).toEqual([{ name: 'A', required: true }]);
+	});
+
 	test('an id equal to the name of a variable', () => {
 		const text = `${URL}\nconnectors: [{ id: A, type: manual }, { id: '\${A}', type: manual }]`;
 		expect(checkConfig(text)).toEqual([{ name: 'A', required: true }]);
