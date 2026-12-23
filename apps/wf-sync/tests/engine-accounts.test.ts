@@ -206,11 +206,11 @@ describe('an account is a snapshot or operations', () => {
 	});
 
 	test.each([
-		['positions', { cash: {} }],
-		['cash', { positions: [] }],
-	])('a snapshot without %s fails its connector', async (label, holdings) => {
+		['positions', { cash: {} }, 'no list of positions'],
+		['cash', { positions: [] }, 'no cash by currency'],
+	])('a snapshot without %s fails its connector', async (label, holdings, error) => {
 		const id = `without-${label}`;
-		await rejects(plugin(id, { ...snapshot(id, 'Bad'), holdings }), expect.any(String));
+		await rejects(plugin(id, { ...snapshot(id, 'Bad'), holdings }), `Account "Bad" has ${error}`);
 	});
 
 	test.each([
