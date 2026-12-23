@@ -132,11 +132,16 @@ export function parseConfig(text: string, baseDir: string, env = process.env): C
 	};
 }
 
+/** The text of a config file, as it is on disk. */
+export async function readConfig(path: string): Promise<string> {
+	const file = Bun.file(path);
+	if (!(await file.exists())) throw new ConfigError(`Config file not found: ${path}`);
+	return file.text();
+}
+
 export async function loadConfig(
 	path: string,
 	env: Record<string, string | undefined>,
 ): Promise<Config> {
-	const file = Bun.file(path);
-	if (!(await file.exists())) throw new ConfigError(`Config file not found: ${path}`);
-	return parseConfig(await file.text(), dirname(resolve(path)), env);
+	return parseConfig(await readConfig(path), dirname(resolve(path)), env);
 }

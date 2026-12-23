@@ -120,7 +120,7 @@ const config = ({ password = 'pw', connectors = [CASH], extra = '' } = {}) =>
 	].join('\n');
 
 const USAGE =
-	'Usage: wf-sync <run|daemon|dry-run|check|report <category>> [--config path] [--verbose]';
+	'Usage: wf-sync <run|daemon|dry-run|check|env|report <category>> [--config path] [--verbose]';
 const LOGIN_REFUSED = 'HTTP 401 for /auth/login: {"error":"bad"}';
 const CANNOT_LOAD =
 	"ERROR [wf-sync] [broken] cannot load connector 'nope': Unknown connector type 'nope'. " +
@@ -178,6 +178,45 @@ describe('config', () => {
 		});
 		expect(res.code).toBe(0);
 		expect(res.err).toEqual([]);
+	});
+});
+
+describe('env', () => {
+	test('prints the names a config needs without having them', async () => {
+		const res = await cli(['env'], {
+			config: config({
+				password: "'${WF_PASSWORD}'",
+				connectors: ["{ id: cash, type: manual, proxy: '${PROXY_URL:-}' }"],
+			}),
+		});
+		expect(res).toEqual({
+			code: 0,
+			out: ['WF_PASSWORD required', 'PROXY_URL optional'],
+			err: [],
+		});
+	});
+
+	test('a config without references prints nothing', async () => {
+		expect(await cli(['env'], { config: 'wealthfolio: { url: <wealthfolio> }' })).toEqual({
+			code: 0,
+			out: [],
+			err: [],
+		});
+	});
+
+	test('a missing config is named', async () => {
+		expect(await cli(['env'])).toEqual({
+			code: 1,
+			out: [],
+			err: ['Config file not found: <dir>/config.yaml'],
+		});
+	});
+
+	test('a config that is not YAML prints no names', async () => {
+		const res = await cli(['env'], { config: "a: '${A}'\nconnectors: [" });
+		expect(res.code).toBe(1);
+		expect(res.out).toEqual([]);
+		expect(res.err.join('\n')).toContain('Flow sequence');
 	});
 });
 
