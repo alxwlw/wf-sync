@@ -65,9 +65,12 @@ branch and `dirty` before the diff), so run it from an up-to-date `main`.
    it again after any change to the item or the config. The Wealthfolio session belongs to the host name:
    log in again on the new address.
 
-To switch a connector on, add its variables to the 1Password item (one field per variable, named as in
-`docker-compose.dokploy.yml`), add the connector to `config.yaml`, and run the rollout. A `${NAME}` that
-isn't set stops the whole config from loading, not only that connector.
+To switch a connector on, add its entry to `config.yaml`, add a field to the 1Password item for each
+`${NAME}` of the entry, named as the variable, and run the rollout: nothing in the repository changes. The
+image lists the names that `config.yaml` refers to (`wf-sync env`), and the rollout writes them into the
+compose it deploys. `--check` refuses and names every `${NAME}` without a value; a `${NAME:-default}` without
+one keeps its default. A `${NAME}` that isn't set stops the whole config from loading, not only that
+connector.
 
 ## Without Docker
 
