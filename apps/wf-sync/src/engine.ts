@@ -4,6 +4,7 @@
  * A failing connector is logged and skipped; the others still sync.
  */
 
+import { checkAccounts } from './account-check.ts';
 import { type Book, type Entry, restore, settle } from './book.ts';
 import type { Config } from './config.ts';
 import { type Connector, resolveConnector } from './connectors/base.ts';
@@ -37,21 +38,6 @@ export interface RunSummary {
 	accounts: number;
 	activities: number;
 	totalUsd: number;
-}
-
-/**
- * Plugins are loaded without a type check, so one can return an account of both kinds, and its
- * operations would be dropped. The parameter is not AccountData: that type has no such account.
- */
-function assertOneKind(
-	accounts: { name: string; holdings?: unknown; transactions?: unknown }[],
-): void {
-	const both = accounts.find((a) => a.holdings && a.transactions);
-	if (both) {
-		throw new Error(
-			`Account "${both.name}" has both holdings and transactions: return one of them`,
-		);
-	}
 }
 
 export interface BuiltConnectors {
@@ -121,7 +107,7 @@ export class SyncEngine {
 		for (const c of connectors) {
 			try {
 				const accounts = await c.fetch();
-				assertOneKind(accounts);
+				checkAccounts(accounts);
 				fetched.push({ connector: c, accounts });
 			} catch (e) {
 				const msg = errorMessage(e);
@@ -218,8 +204,7 @@ export class SyncEngine {
 		const known = this.state.accounts[a.key];
 		const existing =
 			(known && this.wfAccounts.find((x) => x.id === known)) ||
-			// A plugin can leave the key out: that must not match an account made by hand, which has none.
-			this.wfAccounts.find((x) => x.key !== undefined && x.key === a.key);
+			this.wfAccounts.find((x) => x.key === a.key);
 		if (existing) {
 			const mode = trackingMode(a);
 			if (existing.mode && existing.mode !== mode) {

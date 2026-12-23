@@ -105,6 +105,18 @@ describe('settle', () => {
 		expect(book.nextAdjustment).toBe(7);
 	});
 
+	test('an id that every object has a property for is booked once', () => {
+		const source = { transactions: [op('constructor', '10:00:00', '-100')] };
+
+		const first = pass(booked('1000'), source);
+		expect(first.records).toEqual(['constructor']);
+		expect(first.book.balance).toBe('900');
+
+		const again = pass(first.book, source);
+		expect(again.records).toEqual([]);
+		expect(again.book.balance).toBe('900');
+	});
+
 	test('less money than booked', () => {
 		const { book, records } = pass(booked('1000', { a: SEC }), {
 			transactions: [op('e', '14:00:00', '0.00', '950')],

@@ -267,7 +267,8 @@ network with `this.http` (JSON) or `this.request` (the response as it is), reads
 pauses with `this.sleep(ms)`: in a test it gets another `ctx.world` (`wf-sync` exports its type, `World`),
 and nothing goes out. Return a snapshot (`holdings`: positions + cash) or operations (`transactions` +
 `currentBalance`), never both: that is an error of the connector, and nothing of it is written on that
-pass. The engine does accounts, assets, prices, dedupe, opening balance and reconciliation.
+pass. So are an account without a `key`, a position without a `symbol` and an amount that is not a
+number. The engine does accounts, assets, prices, dedupe, opening balance and reconciliation.
 `this.stored(key, init)` is persistent per-connector state (cursors); `onSynced()` runs after a successful
 write.
 
