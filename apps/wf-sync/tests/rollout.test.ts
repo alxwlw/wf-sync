@@ -301,7 +301,13 @@ describe.concurrent('the first pass', () => {
 		expect(run.code).toBe(0);
 		expect(run.output).toContain('1 connector(s) ok\n');
 		expect(callsOf(run, 'docker restart')).toEqual([]);
-		expect(polls(run)).toEqual(['status']);
+		expect(polls(run)).toEqual(['count', 'status']);
+		expect(run.output).toContain('wf-sync: waiting for the first pass, up to 30 minute(s)\n');
+		// The clock that says which config.yaml a container read is taken between the write and the deploy.
+		const at = (end: string) => run.calls.findIndex((call) => call.endsWith(end));
+		const written = run.calls.indexOf('date +%s');
+		expect(written).toBeGreaterThan(at('/api/mounts.create'));
+		expect(written).toBeLessThan(at('/api/compose.deploy'));
 	});
 
 	test.each([
@@ -334,10 +340,12 @@ describe.concurrent('the first pass', () => {
 		expect(callsOf(run, 'docker logs')).toEqual(['docker logs --tail 20 sync1']);
 	});
 
-	test('the pass is waited for', async () => {
-		const run = await pass({ passes: ['none', 'none', 'ok'] });
+	// The restarts from before this rollout stay in the count of a container that was not restarted.
+	test('the pass is waited for, whatever Docker restarted earlier', async () => {
+		const run = await pass({ passes: ['none', 'none', 'ok'], restarts: [7] });
 		expect(run.code).toBe(0);
 		expect(polls(run)).toEqual([
+			'count',
 			'status',
 			...['sleep', 'count', 'status'],
 			...['sleep', 'count', 'status'],
@@ -354,12 +362,31 @@ describe.concurrent('the first pass', () => {
 		expect(callsOf(run, 'docker logs')).toEqual([]);
 	});
 
-	test('a daemon that does not stay up stops the rollout at once', async () => {
-		const run = await pass({ passes: ['none'], restarts: [0, 1] });
+	test.each<[string, Deploy, string[]]>([
+		['from none', { passes: ['none'], restarts: [0, 1] }, ['count', 'status', 'sleep', 'count']],
+		['from seven', { passes: ['none'], restarts: [7, 8] }, ['count', 'status', 'sleep', 'count']],
+		// `docker restart` clears the count, so what was read before it says nothing afterwards.
+		[
+			'after the restart of the rollout',
+			{ kept: true, passes: ['none'], restarts: [7, 0, 1] },
+			['count', 'count', 'sleep', 'count'],
+		],
+	])(
+		'a daemon that does not stay up stops the rollout at once, counted %s',
+		async (_case, deploy, expected) => {
+			const run = await pass(deploy);
+			expect(run.code).toBe(1);
+			expect(polls(run)).toEqual(expected);
+			expect(callsOf(run, 'docker logs')).toEqual(['docker logs --tail 20 sync1']);
+			expect(run.output).toContain('the wf-sync container restarted 1 time(s)');
+		},
+	);
+
+	test('a container that goes away during the wait is named', async () => {
+		const run = await pass({ passes: ['none'], restarts: [0, 0, null] });
 		expect(run.code).toBe(1);
-		expect(polls(run)).toEqual(['status', 'sleep', 'count', 'status', 'sleep', 'count']);
-		expect(callsOf(run, 'docker logs')).toEqual(['docker logs --tail 20 sync1']);
-		expect(run.output).toContain('the wf-sync container restarted 1 time(s)');
+		expect(polls(run)).toEqual(['count', 'status', 'sleep', 'count', 'status', 'sleep', 'count']);
+		expect(run.output).toContain('rollout: cannot inspect the wf-sync container (sync1)');
 	});
 
 	test('the wait has a limit', async () => {

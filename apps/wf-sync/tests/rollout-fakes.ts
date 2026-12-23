@@ -2,7 +2,8 @@
  * Runs deploy/dokploy-rollout.sh with `op`, `docker`, `curl`, `tailscale` and `sleep` faked on PATH. A fake answers
  * the calls the rollout is expected to make, fails on any other and never starts the real program. This file
  * is also the fakes themselves: each wrapper on PATH runs it with the directory of the case and its name.
- * `jq` is not faked: its wrapper logs the arguments and runs the real one, so that a secret passed to it shows.
+ * `jq` and `date` are not faked: their wrappers log the arguments and run the real ones, so that a secret
+ * passed to `jq` shows, and so does the moment the rollout reads the clock.
  * The fake `sleep` only logs its call, so no case waits.
  */
 
@@ -35,8 +36,12 @@ export interface Deploy {
 	passes: ('none' | 'ok' | 'failed' | 'broke off')[];
 	/** The same after `docker restart`; `passes` unless given. */
 	afterRestart?: Deploy['passes'];
-	/** RestartCount, inspect by inspect since the last start; the last one repeats. 0 unless given. */
-	restarts?: number[];
+	/**
+	 * RestartCount, inspect by inspect over the whole run: the one the rollout reads beside StartedAt, again
+	 * after its `docker restart`, then one for each poll of the wait. The last one repeats, 0 unless given. At
+	 * `null` the container is gone and the inspect is refused.
+	 */
+	restarts?: (number | null)[];
 	/** The container is gone. */
 	missing?: boolean;
 	/** Minutes in WF_PASS_WAIT_MINUTES. */
@@ -82,7 +87,7 @@ interface World {
 	noHealthcheck: boolean;
 	deploy?: Deploy;
 	deployments: unknown[];
-	/** The sync container: when it started, and the calls made about it since. */
+	/** The sync container: when it started, `status` calls since then, RestartCount reads of the run. */
 	startedAt?: string;
 	restartedAt?: string;
 	statusCalls: number;
@@ -98,6 +103,7 @@ export const FIELDS = {
 export const STORED_ENV = "TS_AUTHKEY='tskey-auth-stored'\n";
 
 const PROGRAMS = ['op', 'docker', 'curl', 'tailscale'];
+const LOGGED = ['jq', 'date'];
 const APP = join(import.meta.dir, '..');
 const OP_ITEM = 'op://test/wf-sync';
 const DOKPLOY_URL = 'http://dokploy.invalid';
@@ -130,13 +136,15 @@ export async function rollout(
 				{ mode: 0o755 },
 			);
 		}
-		const jq = Bun.which('jq');
-		if (!jq) throw new Error('jq is not on PATH');
-		writeFileSync(
-			join(bin, 'jq'),
-			`#!/usr/bin/env bash\nargs="$*"\nprintf 'jq %s\\n' "\${args//$'\\n'/ }" >>"${dir}/calls.log"\nexec "${jq}" "$@"\n`,
-			{ mode: 0o755 },
-		);
+		for (const program of LOGGED) {
+			const real = Bun.which(program);
+			if (!real) throw new Error(`${program} is not on PATH`);
+			writeFileSync(
+				join(bin, program),
+				`#!/usr/bin/env bash\nargs="$*"\nprintf '${program} %s\\n' "\${args//$'\\n'/ }" >>"${dir}/calls.log"\nexec "${real}" "$@"\n`,
+				{ mode: 0o755 },
+			);
+		}
 		writeFileSync(join(dir, 'config.yaml'), options.config);
 		const world: World = {
 			fields: { ...FIELDS, ...options.fields },
@@ -170,7 +178,7 @@ export async function rollout(
 		};
 		const waitSetting = options.waitSetting ?? options.deploy?.waitMinutes?.toString();
 		if (waitSetting !== undefined) Object.assign(env, { WF_PASS_WAIT_MINUTES: waitSetting });
-		const wrapped = [...PROGRAMS, 'jq', 'sleep'];
+		const wrapped = [...PROGRAMS, ...LOGGED, 'sleep'];
 		const found = Bun.spawnSync(['bash', '-c', `command -v ${wrapped.join(' ')}`], { env });
 		const expected = wrapped.map((program) => join(bin, program)).join('\n');
 		if (found.stdout.toString().trim() !== expected) {
@@ -301,7 +309,9 @@ async function docker(args: string[], dir: string, world: World): Promise<void> 
 	}
 	if (line === `inspect -f {{.RestartCount}} ${SYNC_CONTAINER}` && world.startedAt) {
 		const counts = world.deploy?.restarts ?? [0];
-		process.stdout.write(`${counts[Math.min(world.countCalls, counts.length - 1)]}\n`);
+		const count = counts[Math.min(world.countCalls, counts.length - 1)];
+		if (count === null) refuse(`error: no such object: ${SYNC_CONTAINER}`);
+		process.stdout.write(`${count}\n`);
 		world.countCalls++;
 		save(dir, world);
 		return;
@@ -309,7 +319,6 @@ async function docker(args: string[], dir: string, world: World): Promise<void> 
 	if (line === `restart ${SYNC_CONTAINER}` && world.startedAt) {
 		world.startedAt = world.restartedAt = dockerTime(Date.now() + 2 * HOUR);
 		world.statusCalls = 0;
-		world.countCalls = 0;
 		save(dir, world);
 		process.stdout.write(`${SYNC_CONTAINER}\n`);
 		return;

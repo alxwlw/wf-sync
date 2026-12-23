@@ -10,7 +10,8 @@
 # The pass is what `wf-sync status` in the wf-sync container says about it, asked every 5 seconds for up to
 # WF_PASS_WAIT_MINUTES (default 30); no log is read for it. The container is restarted once first, when it runs
 # since before config.yaml was written (it read the old one), or when its first pass broke off (it began before
-# Wealthfolio was up, and the next is interval_minutes away). A container that restarts itself stops the wait.
+# Wealthfolio was up, and the next is interval_minutes away). A restart by Docker during the wait stops it; those
+# from before it don't count.
 # A failed connector fails the rollout with the app deployed; on anything else that is not a clean pass the last
 # 20 lines of the log follow. An image without a healthcheck is older than `status` and is refused.
 # The env comes from 1Password (op-init.sh creates the item), config.yaml from WF_SYNC_CONFIG_FILE: it holds no
@@ -348,9 +349,17 @@ echo "  node $TS_NODE.$suffix: ${node:-not in tailscale status}"
 sync_container=$(docker ps -qf "label=com.docker.compose.project=$app_name" -f 'label=com.docker.compose.service=wf-sync')
 [ -n "$sync_container" ] || die 'the wf-sync container is not running'
 
-# When the container started, as docker writes it.
-started_at() {
-	docker inspect -f '{{.State.StartedAt}}' "$sync_container"
+# One field of the container, named by the format $1.
+inspect_sync() {
+	docker inspect -f "$1" "$sync_container" ||
+		die "cannot inspect the wf-sync container (${sync_container//$'\n'/ }): gone, replaced, or more than one"
+}
+
+# Sets `started`, when the container started as docker writes it, and `restarts_before`, how often Docker had
+# restarted it by then: that count covers the container's whole life, and only `docker restart` clears it.
+read_start() {
+	started=$(inspect_sync '{{.State.StartedAt}}')
+	restarts_before=$(inspect_sync '{{.RestartCount}}')
 }
 
 # Sets `code` and `report`: what `status` says about a pass that began since $started. Don't run `check`
@@ -369,7 +378,7 @@ pass_failed() {
 
 # config.yaml is a single-file bind mount and is read once at startup, and a deploy that leaves the service
 # unchanged doesn't recreate the container: only a restart applies it. It also starts a pass at once.
-started=$(started_at)
+read_start
 started_seconds=$(date -d "$started" +%s)
 restart=""
 if [ "$started_seconds" -le "$config_written" ]; then
@@ -380,20 +389,20 @@ else
 fi
 if [ -n "$restart" ]; then
 	echo "wf-sync: restarting the container: $restart"
-	# This sets RestartCount back to 0: what it counts from here on are the daemon's own exits.
 	docker restart "$sync_container" >/dev/null
-	started=$(started_at)
+	read_start
 	code=3
 	report='No answer from status since the restart'
 fi
 
 # A first Monobank import takes long, hence the long wait.
-echo 'wf-sync: waiting for the first pass'
+echo "wf-sync: waiting for the first pass, up to $PASS_WAIT_MINUTES minute(s)"
 for _ in $(seq 1 $((PASS_WAIT_MINUTES * 60 / 5))); do
 	[ "$code" = 3 ] || break
 	sleep 5
-	restarts=$(docker inspect -f '{{.RestartCount}}' "$sync_container")
-	[ "$restarts" = 0 ] || pass_failed "the wf-sync container restarted $restarts time(s): the daemon does not stay up"
+	restarts=$(inspect_sync '{{.RestartCount}}')
+	[ "$restarts" -le "$restarts_before" ] ||
+		pass_failed "the wf-sync container restarted $((restarts - restarts_before)) time(s): the daemon does not stay up"
 	pass_status
 done
 case $code in
