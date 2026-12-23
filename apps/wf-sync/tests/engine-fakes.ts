@@ -54,6 +54,3 @@ export function makeConfig(dir: string): Config {
 		connectors: [],
 	};
 }
-
-/** The clock the engine tests run at. */
-export const NOW = new Date('2028-01-15T12:00:00Z');

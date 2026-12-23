@@ -33,10 +33,7 @@ export class TronConnector extends Connector {
 
 		const accounts: AccountData[] = [];
 		for (const address of addresses) {
-			const res = await this.http(
-				`${this.optional<string>('api_url', API)}/v1/accounts/${address}`,
-				{ retries: 4 },
-			);
+			const res = await this.http(`${API}/v1/accounts/${address}`, { retries: 4 });
 			if (path(res, 'success') !== true) throw new Error(`[${this.id}] TronGrid: no account data`);
 			// An address that was never activated has no record: an empty wallet.
 			const account = arr(path(res, 'data'))[0];

@@ -109,8 +109,11 @@ export function parseConfig(text: string, baseDir: string, env = process.env): C
 	};
 }
 
-export async function loadConfig(path: string): Promise<Config> {
+export async function loadConfig(
+	path: string,
+	env: Record<string, string | undefined>,
+): Promise<Config> {
 	const file = Bun.file(path);
 	if (!(await file.exists())) throw new ConfigError(`Config file not found: ${path}`);
-	return parseConfig(await file.text(), dirname(resolve(path)));
+	return parseConfig(await file.text(), dirname(resolve(path)), env);
 }

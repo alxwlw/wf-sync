@@ -29,6 +29,7 @@ import {
 	type StoredPosition,
 	type Wealthfolio,
 } from './wealthfolio.ts';
+import type { World } from './world.ts';
 
 export interface RunSummary {
 	ok: string[];
@@ -62,6 +63,7 @@ export interface BuiltConnectors {
 export async function buildConnectors(
 	config: Config,
 	state: State,
+	world: World,
 	log: Logger,
 ): Promise<BuiltConnectors> {
 	const out: BuiltConnectors = { connectors: [], failed: [] };
@@ -73,6 +75,7 @@ export async function buildConnectors(
 					state: state.connector(c.id),
 					log: log.child(c.id),
 					saveState: () => state.save(),
+					world,
 				}),
 			);
 		} catch (e) {
@@ -93,12 +96,19 @@ export class SyncEngine {
 		private readonly state: State,
 		private readonly wf: Wealthfolio,
 		private readonly prices: PriceSource,
+		private readonly world: Pick<World, 'now'>,
 		private readonly log: Logger,
 	) {}
 
-	async run(connectors: Connector[], opts: { dryRun?: boolean } = {}): Promise<RunSummary> {
+	async run(
+		connectors: Connector[],
+		opts: {
+			/** Set → nothing is written, and what would be goes here line by line. */
+			dryRun?: (line: string) => void;
+		} = {},
+	): Promise<RunSummary> {
 		const summary: RunSummary = { ok: [], failed: [], accounts: 0, activities: 0, totalUsd: 0 };
-		const today = new Date();
+		const today = this.world.now();
 
 		if (!opts.dryRun) {
 			await this.wf.login();
@@ -141,7 +151,7 @@ export class SyncEngine {
 
 		if (opts.dryRun) {
 			for (const f of fetched) {
-				for (const a of f.accounts) this.printAccount(a);
+				for (const a of f.accounts) this.printAccount(a, opts.dryRun);
 				summary.ok.push(f.connector.id);
 			}
 			return summary;
@@ -269,14 +279,18 @@ export class SyncEngine {
 		const found = this.wfAssets.find((x) => x.symbol === symbol);
 		if (found) {
 			// createdAt = first seen by wf-sync, so pre-existing assets get the same grace period.
-			const s: AssetState = { id: found.id, mode: found.mode, createdAt: Date.now() };
+			const s: AssetState = {
+				id: found.id,
+				mode: found.mode,
+				createdAt: this.world.now().getTime(),
+			};
 			this.state.assets[symbol] = s;
 			return s;
 		}
 		const mode = newAssetMode(symbol, this.config);
 		const created = await this.wf.createAsset(symbol, name, mode);
 		this.wfAssets.push(created);
-		const s: AssetState = { id: created.id, mode, createdAt: Date.now() };
+		const s: AssetState = { id: created.id, mode, createdAt: this.world.now().getTime() };
 		this.state.assets[symbol] = s;
 		this.log.info(`Created asset ${symbol} (${mode})`);
 		return s;
@@ -301,7 +315,7 @@ export class SyncEngine {
 	 * An asset that had quotes and merely went stale (provider outage, server down) is left alone.
 	 */
 	private async auditMarketAssets(): Promise<void> {
-		const now = new Date();
+		const now = this.world.now();
 		let switched = false;
 		try {
 			for (const [symbol, asset] of listedForManual(this.state.assets, this.config)) {
@@ -354,7 +368,7 @@ export class SyncEngine {
 	// transactions
 
 	private async importTransactions(accountId: string, a: AccountData): Promise<number> {
-		const now = new Date();
+		const now = this.world.now();
 		// Without a book Wealthfolio is asked first: a lost state file is not a first import.
 		const known = this.state.books[a.key] ?? (await this.restoreBook(accountId, a, undefined, now));
 		let plan = settle(known, a, now);
@@ -425,20 +439,19 @@ export class SyncEngine {
 		}
 	}
 
-	private printAccount(a: AccountData): void {
+	private printAccount(a: AccountData, line: (text: string) => void): void {
 		const mode = trackingMode(a);
-		console.log(`\n■ ${a.name}  [${a.key}]  ${mode} ${a.currency}`);
+		line(`\n■ ${a.name}  [${a.key}]  ${mode} ${a.currency}`);
 		if (a.holdings) {
-			for (const p of a.holdings.positions) console.log(`    ${p.symbol.padEnd(10)} ${p.quantity}`);
-			for (const [c, v] of Object.entries(a.holdings.cash))
-				console.log(`    ${c.padEnd(10)} ${v} (cash)`);
+			for (const p of a.holdings.positions) line(`    ${p.symbol.padEnd(10)} ${p.quantity}`);
+			for (const [c, v] of Object.entries(a.holdings.cash)) line(`    ${c.padEnd(10)} ${v} (cash)`);
 		}
 		if (a.transactions) {
-			console.log(
+			line(
 				`    ${a.transactions.length} operation(s) in window, balance ${a.currentBalance} ${a.currency}`,
 			);
 			for (const t of a.transactions.slice(-5)) {
-				console.log(
+				line(
 					`    ${t.time.toISOString().slice(0, 16)} ${t.amount.padStart(12)}  ${t.description ?? ''}`,
 				);
 			}

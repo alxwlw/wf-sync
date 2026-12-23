@@ -20,7 +20,7 @@ interface Row {
 export async function spendingReport(
 	wf: Pick<Wealthfolio, 'categories' | 'charges'>,
 	category: string,
-	now = new Date(),
+	now: Date,
 ): Promise<string> {
 	const categories = await wf.categories();
 	const tops = categories.filter((c) => !c.parentId);

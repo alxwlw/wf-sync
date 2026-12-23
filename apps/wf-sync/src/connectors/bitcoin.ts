@@ -29,7 +29,7 @@ export class BitcoinConnector extends Connector {
 
 		const accounts: AccountData[] = [];
 		for (const address of addresses) {
-			const res = await this.http(`${this.optional<string>('api_url', API)}/address/${address}`);
+			const res = await this.http(`${API}/address/${address}`);
 			const sats = (stats: string, field: string) => BigInt(str(path(res, stats, field)) ?? '0');
 			if (str(path(res, 'chain_stats', 'funded_txo_sum')) === undefined)
 				throw new Error(`[${this.id}] ${address}: no balance in the answer`);

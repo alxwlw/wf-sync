@@ -1,7 +1,11 @@
 /** A fake of the Wealthfolio server, for the tests of the HTTP client. */
 
 import type { NewWfActivity } from '../src/wealthfolio-http.ts';
-import { json, mockServer } from './helpers.ts';
+import { fakeServer } from './fake-world.ts';
+import { json } from './helpers.ts';
+
+/** Where the tests put this fake in their world. */
+export const WEALTHFOLIO = 'http://wealthfolio.test';
 
 /** An activity as Wealthfolio returns it: metadata is sent as a string and comes back as an object. */
 export function storedActivity(activity: NewWfActivity): Record<string, unknown> {
@@ -27,7 +31,7 @@ export function fakeWealthfolio() {
 		latest: {} as Record<string, unknown>,
 	};
 	let n = 0;
-	const server = mockServer(async (req, url) => {
+	const server = fakeServer(async (req, url) => {
 		const p = url.pathname.replace('/api/v1', '');
 		if (p === '/auth/status') return json({ requiresPassword: true });
 		if (p === '/auth/login') {

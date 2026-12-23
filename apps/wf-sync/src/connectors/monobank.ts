@@ -17,7 +17,7 @@
  */
 
 import { fromUnits } from '../decimal.ts';
-import { HttpError, request, sleep } from '../http.ts';
+import { HttpError } from '../http.ts';
 import { num } from '../json.ts';
 import {
 	type AccountData,
@@ -95,15 +95,6 @@ export class MonobankConnector extends Connector {
 	/** Set by fetch(); committed by onSynced() after Wealthfolio accepted the data. */
 	private pendingCursors: Record<string, number> = {};
 
-	// api_url / min_interval_ms exist for tests and proxies; defaults match the real API.
-	private get apiBase(): string {
-		return this.optional<string>('api_url', API).replace(/\/+$/, '');
-	}
-
-	private get minInterval(): number {
-		return this.optional<number>('min_interval_ms', MIN_INTERVAL_MS);
-	}
-
 	private get categories(): boolean {
 		return this.optional<boolean>('categories', true);
 	}
@@ -115,15 +106,15 @@ export class MonobankConnector extends Connector {
 	private async api<T>(path: string): Promise<T> {
 		// Persisted so restarts and daemon loops respect the limiter too.
 		const last = num(this.ctx.state.lastCallAt) ?? 0;
-		const wait = last + this.minInterval - Date.now();
+		const wait = last + MIN_INTERVAL_MS - this.now().getTime();
 		if (wait > 0) {
 			this.log.debug(`rate limit: waiting ${Math.ceil(wait / 1000)}s`);
-			await sleep(wait);
+			await this.sleep(wait);
 		}
 		for (let attempt = 0; ; attempt++) {
-			this.ctx.state.lastCallAt = Date.now();
+			this.ctx.state.lastCallAt = this.now().getTime();
 			this.ctx.saveState();
-			const res = await request(`${this.apiBase}${path}`, {
+			const res = await this.request(`${API}${path}`, {
 				headers: { 'X-Token': this.opt('token') },
 				retries: 1,
 				retryOn429: false,
@@ -131,10 +122,10 @@ export class MonobankConnector extends Connector {
 			const text = await res.text();
 			if (res.status === 429 && attempt < 2) {
 				this.log.warn('Monobank 429 (too many requests), retrying after the rate-limit interval');
-				await sleep(this.minInterval);
+				await this.sleep(MIN_INTERVAL_MS);
 				continue;
 			}
-			if (!res.ok) throw new HttpError(res.status, text, `${this.apiBase}${path}`);
+			if (!res.ok) throw new HttpError(res.status, text, `${API}${path}`);
 			return JSON.parse(text) as T;
 		}
 	}
@@ -154,7 +145,7 @@ export class MonobankConnector extends Connector {
 		const out: AccountData[] = [];
 		const cursors = this.stored<Record<string, number>>('cursors', () => ({}));
 		const historyDays = this.optional<number>('history_days', 31);
-		const now = Math.floor(Date.now() / 1000);
+		const now = Math.floor(this.now().getTime() / 1000);
 
 		const cards: { acc: MonoAccount; currency: string; items: MonoStatementItem[] }[] = [];
 		for (const acc of accounts) {

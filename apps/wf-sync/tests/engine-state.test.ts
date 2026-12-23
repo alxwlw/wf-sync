@@ -2,44 +2,31 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import {
-	afterAll,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	setSystemTime,
-	spyOn,
-	test,
-} from 'bun:test';
+import { afterAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 
 import type { Config } from '../src/config.ts';
 import { Connector } from '../src/connectors/base.ts';
 import { SyncEngine } from '../src/engine.ts';
-import { createLogger } from '../src/log.ts';
 import { type AccountData, HoldingsSnapshot } from '../src/models.ts';
 import { State } from '../src/state.ts';
 import {
 	CategorizingConnector,
 	enginePrices,
 	makeConfig,
-	NOW,
 	StaticConnector,
 } from './engine-fakes.ts';
-import { ctx } from './helpers.ts';
+import { FakeWorld, NOW } from './fake-world.ts';
+import { ctx, quietLog } from './helpers.ts';
 import { MemoryWealthfolio } from './memory-wealthfolio.ts';
 
 describe('state commits', () => {
 	let wf: MemoryWealthfolio;
 	const dir = mkdtempSync(join(tmpdir(), 'wfsync-commits-'));
 	const config = makeConfig(dir);
-	const log = createLogger('test');
+	const log = quietLog;
+	const world = new FakeWorld();
 
-	beforeAll(() => {
-		setSystemTime(NOW);
-	});
 	afterAll(() => {
-		setSystemTime();
 		rmSync(dir, { recursive: true, force: true });
 	});
 
@@ -51,7 +38,8 @@ describe('state commits', () => {
 		const stateFile = join(dir, `commit-${name}.json`);
 		return { cfg: { ...config, stateFile }, state: new State(stateFile), stateFile };
 	};
-	const engine = (cfg: Config, state: State) => new SyncEngine(cfg, state, wf, enginePrices(), log);
+	const engine = (cfg: Config, state: State) =>
+		new SyncEngine(cfg, state, wf, enginePrices(), world, log);
 	const cash = (key: string): AccountData => ({
 		key,
 		name: key,
@@ -114,7 +102,7 @@ describe('state commits', () => {
 
 		await engine(cfg, state).run(
 			[new Rotating('p', 'x', undefined, {}, ctx(state.connector('p')))],
-			{ dryRun: true },
+			{ dryRun: () => {} },
 		);
 
 		expect(existsSync(stateFile)).toBe(false);

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 
 import {
 	MonobankConnector,
@@ -12,13 +12,13 @@ import {
 	type MonoStatementItem,
 } from '../src/connectors/monobank.ts';
 import { type RunSummary, SyncEngine } from '../src/engine.ts';
-import { createLogger } from '../src/log.ts';
 import { spendingReport } from '../src/report.ts';
 import { State } from '../src/state.ts';
 import { WealthfolioClient } from '../src/wealthfolio-http.ts';
-import { makeConfig, NOW } from './engine-fakes.ts';
-import { ctx, json, mockServer, tableCells } from './helpers.ts';
-import { fakeWealthfolio } from './wealthfolio-server.ts';
+import { makeConfig } from './engine-fakes.ts';
+import { FakeWorld, fakeServer, NOW } from './fake-world.ts';
+import { ctx, json, quietLog, tableCells } from './helpers.ts';
+import { fakeWealthfolio, WEALTHFOLIO } from './wealthfolio-server.ts';
 import { TablePrices } from './table-prices.ts';
 
 const card = (id: string, balance: number, digits: string): MonoAccount => ({
@@ -67,7 +67,7 @@ const STATEMENTS: Record<string, MonoStatementItem[]> = {
 
 describe('monobank statement to spending report', () => {
 	const wf = fakeWealthfolio();
-	const bank = mockServer((_req, url) => {
+	const bank = fakeServer((_req, url) => {
 		if (url.pathname === '/personal/client-info') return json({ accounts: CARDS });
 		const [, , , id, from, to] = url.pathname.split('/');
 		const items = STATEMENTS[id!]!.filter((x) => x.time >= Number(from) && x.time <= Number(to));
@@ -83,29 +83,30 @@ describe('monobank statement to spending report', () => {
 	};
 
 	beforeAll(async () => {
-		setSystemTime(NOW);
 		wf.db.categories = [
 			{ id: 'cat_bills', name: 'Bills', parentId: null },
 			{ id: 'cat_bills_software', name: 'Software', parentId: 'cat_bills' },
 		];
 		const config = makeConfig(dir);
 		const state = new State(config.stateFile);
-		const log = createLogger('test');
-		const client = new WealthfolioClient(wf.url, 'pw', log);
+		const log = quietLog;
+		const world = new FakeWorld({
+			servers: { 'api.monobank.ua': bank, 'wealthfolio.test': wf },
+		});
+		const client = new WealthfolioClient(WEALTHFOLIO, 'pw', world, log);
 		const connector = new MonobankConnector(
 			'bank',
 			'monobank',
 			undefined,
-			{ token: 't', api_url: bank.url, min_interval_ms: 0, jars: false },
-			ctx(state.connector('bank')),
+			{ token: 't', jars: false },
+			ctx(state.connector('bank'), world),
 		);
-		summary = await new SyncEngine(config, state, client, new TablePrices(), log).run([connector]);
+		summary = await new SyncEngine(config, state, client, new TablePrices(), world, log).run([
+			connector,
+		]);
 		table = await spendingReport(client, 'Bills', NOW);
 	});
 	afterAll(() => {
-		setSystemTime();
-		wf.stop();
-		bank.stop();
 		rmSync(dir, { recursive: true, force: true });
 	});
 

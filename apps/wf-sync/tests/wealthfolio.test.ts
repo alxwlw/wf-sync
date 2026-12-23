@@ -1,13 +1,13 @@
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 
 import type { Entry } from '../src/book.ts';
 import { HttpError } from '../src/http.ts';
-import { createLogger } from '../src/log.ts';
 import type { AccountData, CashTransaction } from '../src/models.ts';
 import { chargeOf, originalOf, toActivity, WealthfolioClient } from '../src/wealthfolio-http.ts';
 import { AlreadyRecorded } from '../src/wealthfolio.ts';
-import { type Handler, json, mockServer } from './helpers.ts';
-import { storedActivity } from './wealthfolio-server.ts';
+import { FakeWorld, fakeServer, type Handler } from './fake-world.ts';
+import { json, quietLog } from './helpers.ts';
+import { storedActivity, WEALTHFOLIO } from './wealthfolio-server.ts';
 
 const account = { key: 'bank:card', currency: 'UAH' };
 const time = new Date('2026-10-01T10:00:00Z');
@@ -199,7 +199,7 @@ describe('heldEntries', () => {
 	let rows: Record<string, unknown>[] = [];
 	/** Set → every page is full, however far the client reads. */
 	let endless = false;
-	const server = mockServer(async (req, url) => {
+	const server = fakeServer(async (req, url) => {
 		if (url.pathname !== '/api/v1/activities/search') return json({}, 404);
 		const { page, pageSize } = (await req.json()) as { page: number; pageSize: number };
 		const data = endless
@@ -207,10 +207,8 @@ describe('heldEntries', () => {
 			: rows.slice(page * pageSize, (page + 1) * pageSize);
 		return json({ data });
 	});
-	afterAll(() => {
-		server.stop();
-	});
-	const client = new WealthfolioClient(server.url, undefined, createLogger('test'));
+	const world = new FakeWorld({ servers: { 'wealthfolio.test': server } });
+	const client = new WealthfolioClient(WEALTHFOLIO, undefined, world, quietLog);
 	const row = (idempotencyKey: string | null, extra: Record<string, unknown> = {}) => ({
 		idempotencyKey,
 		activityType: 'DEPOSIT',
@@ -301,26 +299,25 @@ describe('heldEntries', () => {
 
 describe('the HTTP client', () => {
 	let handler: Handler = () => json({}, 404);
-	const server = mockServer((req, url) => handler(req, url));
-	afterAll(() => {
-		server.stop();
-	});
+	const server = fakeServer((req, url) => handler(req, url));
+	let world: FakeWorld;
 	let from = 0;
 	beforeEach(() => {
+		world = new FakeWorld({ servers: { 'wealthfolio.test': server } });
 		from = server.calls.length;
 	});
 	/** Requests of the running test, as "METHOD path". */
 	const sent = () => server.calls.slice(from).map((c) => `${c.method} ${c.path.slice(7)}`);
 	const bodies = () => server.calls.slice(from).map((c) => c.body);
 	const client = (password?: string) =>
-		new WealthfolioClient(server.url, password, createLogger('test'));
+		new WealthfolioClient(WEALTHFOLIO, password, world, quietLog);
 	const answer = (data: unknown, status = 200) => {
 		handler = () => json(data, status);
 	};
 	const unavailable = () =>
 		new Response('{"message":"unavailable"}', {
 			status: 503,
-			headers: { 'retry-after': '0.01' },
+			headers: { 'retry-after': '3' },
 		});
 	const session = (token: string) =>
 		new Response('{}', { headers: { 'set-cookie': `wf_session=${token}; HttpOnly; Path=/` } });
@@ -462,6 +459,7 @@ describe('the HTTP client', () => {
 				expect(error).toBeInstanceOf(HttpError);
 				expect(error.message).toContain('HTTP 503');
 				expect(sent()).toHaveLength(1);
+				expect(world.waits).toEqual([]);
 			},
 		);
 
@@ -471,6 +469,17 @@ describe('the HTTP client', () => {
 			await expect(client().accounts()).rejects.toThrow('HTTP 503 for GET /accounts');
 
 			expect(sent()).toHaveLength(3);
+			expect(world.waits).toEqual([3000, 3000]);
+		});
+
+		test('a login is sent once when the server fails', async () => {
+			handler = (_req, url) =>
+				url.pathname === '/api/v1/auth/status' ? json({ requiresPassword: true }) : unavailable();
+
+			await expect(client('pw').login()).rejects.toThrow('HTTP 503 for /auth/login');
+
+			expect(sent()).toEqual(['GET /auth/status', 'POST /auth/login']);
+			expect(world.waits).toEqual([]);
 		});
 
 		test('a snapshot is sent again', async () => {
@@ -481,6 +490,37 @@ describe('the HTTP client', () => {
 
 			expect(sent()).toEqual(['POST /snapshots', 'POST /snapshots']);
 		});
+	});
+
+	test('a request to Wealthfolio gets two minutes, the login half a minute', async () => {
+		const given: [string, number][] = [];
+		const fetch = world.fetch.bind(world);
+		world.fetch = (url, init) => {
+			given.push([new URL(url).pathname.slice(7), init.timeoutMs]);
+			return fetch(url, init);
+		};
+		handler = (_req, url) => (url.pathname === '/api/v1/auth/login' ? session('t') : json([], 200));
+		const wf = client('pw');
+
+		await wf.login();
+		await wf.accounts();
+
+		expect(given).toEqual([
+			['/auth/status', 120_000],
+			['/auth/login', 30_000],
+			['/accounts', 120_000],
+		]);
+	});
+
+	test('a quote is stamped with the clock of the world', async () => {
+		handler = () => new Response(null, { status: 204 });
+		world.time = new Date('2029-03-04T05:06:07Z');
+
+		await client().putQuote('a', 2, new Date('2028-12-31T23:00:00Z'));
+
+		expect(bodies()).toMatchObject([
+			{ timestamp: '2028-12-31T23:00:00.000Z', createdAt: '2029-03-04T05:06:07.000Z' },
+		]);
 	});
 
 	describe('addEntries', () => {

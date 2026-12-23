@@ -1,4 +1,7 @@
-import { afterAll, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { resolveConnector } from '../src/connectors/base.ts';
 import { BitcoinConnector } from '../src/connectors/bitcoin.ts';
@@ -7,34 +10,44 @@ import { MCC_RULES, mccTag } from '../src/connectors/mcc.ts';
 import { MonobankConnector } from '../src/connectors/monobank.ts';
 import { TronConnector } from '../src/connectors/tron.ts';
 import { ZerionConnector } from '../src/connectors/zerion.ts';
-import { ctx, json, mockServer } from './helpers.ts';
+import { buildConnectors } from '../src/engine.ts';
+import { State } from '../src/state.ts';
+import { makeConfig } from './engine-fakes.ts';
+import { FakeWorld, fakeServer, type Handler, NOW } from './fake-world.ts';
+import { ctx, json } from './helpers.ts';
 
 // ---------------------------------------------------------------- exchanges
 
-class FakeExchange extends ExchangeConnector {
-	params: object[] = [];
-	constructor(
-		type: string,
-		private balances: Record<string, Record<string, number>>,
-		private earnApi: Record<string, any> = {},
-		options: Record<string, unknown> = {},
-	) {
-		super(type, type, undefined, { api_key: 'k', secret: 's', ...options }, ctx());
-	}
-	protected override client(): any {
-		return {
-			fetchBalance: async (params: { type?: string; account?: string }) => {
-				this.params.push(params);
-				return { total: this.balances[params.type ?? params.account ?? 'default'] ?? {} };
-			},
-			...this.earnApi,
-		};
-	}
+/** An exchange connector over a world of its one exchange, and the params every `fetchBalance` got. */
+function exchange(
+	type: string,
+	balances: Record<string, Record<string, number>>,
+	earnApi: Record<string, any> = {},
+	options: Record<string, unknown> = {},
+) {
+	const params: object[] = [];
+	const client = {
+		fetchBalance: async (p: { type?: string; account?: string }) => {
+			params.push(p);
+			return { total: balances[p.type ?? p.account ?? 'default'] ?? {} };
+		},
+		...earnApi,
+	};
+	const ccxtId = type === 'ccxt' ? String(options.exchange) : type;
+	const world = new FakeWorld({ exchanges: { [ccxtId]: client } });
+	const ex = new ExchangeConnector(
+		type,
+		type,
+		undefined,
+		{ api_key: 'k', secret: 's', ...options },
+		ctx({}, world),
+	);
+	return { ex, params, world };
 }
 
 describe('exchanges', () => {
 	test('binance sums spot+funding, Simple Earn, drops LD shares, fiat to cash', async () => {
-		const ex = new FakeExchange(
+		const { ex } = exchange(
 			'binance',
 			{ spot: { BTC: 0.5, LDBTC: 0.1, EUR: 100, USDT: 10 }, funding: { USDT: 5, BTC: 0 } },
 			{
@@ -52,18 +65,13 @@ describe('exchanges', () => {
 	});
 
 	test('binance without earn maps LD prefix', async () => {
-		const ex = new FakeExchange(
-			'binance',
-			{ spot: { LDBTC: 0.1 }, funding: {} },
-			{},
-			{ earn: false },
-		);
+		const { ex } = exchange('binance', { spot: { LDBTC: 0.1 }, funding: {} }, {}, { earn: false });
 		const [acc] = await ex.fetch();
 		expect(acc!.holdings!.positions).toMatchObject([{ symbol: 'BTC', quantity: '0.1' }]);
 	});
 
 	test('kraken staking suffixes collapse', async () => {
-		const ex = new FakeExchange('kraken', {
+		const { ex } = exchange('kraken', {
 			default: { 'ETH2.S': 1, ETH: 0.5, 'DOT.S': 10, 'USD.HOLD': 20, XBT: 0.01 },
 		});
 		const [acc] = await ex.fetch();
@@ -73,14 +81,14 @@ describe('exchanges', () => {
 	});
 
 	test('whitebit selects wallets with `account` (ccxt strips `type`)', async () => {
-		const ex = new FakeExchange('whitebit', { spot: { BTC: 1 }, main: { BTC: 2, USDT: 5 } });
+		const { ex, params } = exchange('whitebit', { spot: { BTC: 1 }, main: { BTC: 2, USDT: 5 } });
 		const [acc] = await ex.fetch();
-		expect(ex.params).toEqual([{ account: 'spot' }, { account: 'main' }]);
+		expect(params).toEqual([{ account: 'spot' }, { account: 'main' }]);
 		expect(acc!.holdings!.positions.find((p) => p.symbol === 'BTC')!.quantity).toBe('3');
 	});
 
 	test('binance: unreadable Earn falls back to LD shares instead of dropping them', async () => {
-		const ex = new FakeExchange(
+		const { ex } = exchange(
 			'binance',
 			{ spot: { LDBTC: 0.1, ETH: 1 }, funding: {} },
 			{
@@ -95,7 +103,7 @@ describe('exchanges', () => {
 	});
 
 	test('earn failure only warns', async () => {
-		const ex = new FakeExchange(
+		const { ex } = exchange(
 			'okx',
 			{ trading: { SOL: 3 }, funding: {} },
 			{
@@ -106,6 +114,40 @@ describe('exchanges', () => {
 		);
 		const [acc] = await ex.fetch();
 		expect(acc!.holdings!.positions).toMatchObject([{ symbol: 'SOL', quantity: '3' }]);
+	});
+
+	test('an exchange is opened with the keys of the config', async () => {
+		const okx = exchange('okx', {}, {}, { password: 'p', earn: false });
+		await okx.ex.fetch();
+		expect(okx.world.opened).toEqual([
+			{ id: 'okx', credentials: { apiKey: 'k', secret: 's', password: 'p' } },
+		]);
+
+		const gate = exchange('ccxt', {}, {}, { exchange: 'gate' });
+		await gate.ex.fetch();
+		expect(gate.world.opened).toEqual([{ id: 'gate', credentials: { apiKey: 'k', secret: 's' } }]);
+	});
+
+	test('an exchange is opened once for a pass', async () => {
+		const { ex, params, world } = exchange(
+			'binance',
+			{},
+			{
+				sapiGetSimpleEarnFlexiblePosition: async () => ({ rows: [] }),
+				sapiGetSimpleEarnLockedPosition: async () => ({ rows: [] }),
+			},
+		);
+		await ex.fetch();
+		await ex.fetch();
+		expect(params).toHaveLength(4);
+		expect(world.opened.map((o) => o.id)).toEqual(['binance']);
+	});
+
+	test('an exchange ccxt does not have fails the connector', async () => {
+		const world = new FakeWorld({ exchanges: { nope: undefined } });
+		const options = { api_key: 'k', secret: 's', exchange: 'nope' };
+		const connector = new ExchangeConnector('other', 'ccxt', undefined, options, ctx({}, world));
+		await expect(connector.fetch()).rejects.toThrow("[other] ccxt has no exchange 'nope'");
 	});
 });
 
@@ -143,25 +185,24 @@ describe('zerion', () => {
 
 	const wallets: Record<string, unknown[]> = {};
 	const nextPage: Record<string, string> = {};
-	const api = mockServer((req, url) => {
+	const api = fakeServer((req, url) => {
 		if (req.headers.get('authorization') !== `Basic ${btoa('key:')}`)
 			return json({ errors: [{ title: 'Unauthorized' }] }, 401);
-		const address = url.pathname.split('/')[2] ?? '';
+		const address = url.pathname.split('/')[3] ?? '';
 		// The live API's answer for Solana.
 		if (address === sol && url.searchParams.get('filter[positions]') === 'no_filter')
 			return json({ errors: [{ title: 'Malformed parameter was sent' }] }, 400);
 		if (url.searchParams.get('page') === '2') return json({ data: wallets[`${address}:2`] });
 		return json({ data: wallets[address] ?? [], links: { next: nextPage[address] } });
 	});
-	afterAll(() => api.stop());
 
 	const connector = (address: string, more: Record<string, unknown> = {}, name?: string) =>
 		new ZerionConnector(
 			'wallets',
 			'zerion',
 			name,
-			{ api_key: 'key', addresses: [address], api_url: api.url, ...more },
-			ctx(),
+			{ api_key: 'key', addresses: [address], ...more },
+			ctx({}, new FakeWorld({ servers: { 'api.zerion.io': api } })),
 		);
 	const positions = async (address: string) => {
 		const [acc] = await connector(address).fetch();
@@ -193,6 +234,7 @@ describe('zerion', () => {
 		wallets[evm] = [];
 		api.calls.length = 0;
 		await connector(evm).fetch();
+		expect(api.calls[0]!.path).toStartWith(`/v1/wallets/${evm}/positions/?`);
 		const params = new URL(`http://x${api.calls[0]!.path}`).searchParams;
 		expect(params.get('filter[positions]')).toBe('no_filter');
 		expect(params.get('filter[trash]')).toBe('only_non_trash');
@@ -265,7 +307,7 @@ describe('zerion', () => {
 	test('follows links.next when the API paginates', async () => {
 		wallets[evm] = [position('ethereum', 'ETH', '1', 2000)];
 		wallets[`${evm}:2`] = [position('ethereum', 'BNB', '1', 600)];
-		nextPage[evm] = `${api.url}/wallets/${evm}/positions/?page=2`;
+		nextPage[evm] = `https://api.zerion.io/v1/wallets/${evm}/positions/?page=2`;
 		const symbols = (await positions(evm)).map((p) => p.symbol);
 		delete nextPage[evm];
 		expect(symbols).toEqual(['ETH', 'BNB']);
@@ -294,7 +336,7 @@ describe('tron', () => {
 	const USDT = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t';
 	let answer: { status: number; body: unknown };
 	let suspended = 0;
-	const api = mockServer((_req, url) => {
+	const api = fakeServer((_req, url) => {
 		if (suspended > 0) {
 			suspended--;
 			return json({ Error: 'request rate exceeded the allowed_rps(1)' }, 429);
@@ -303,15 +345,9 @@ describe('tron', () => {
 			? json(answer.body, answer.status)
 			: json({ success: false }, 404);
 	});
-	afterAll(() => api.stop());
-	const connector = (more: Record<string, unknown> = {}, name?: string) =>
-		new TronConnector(
-			'tr',
-			'tron',
-			name,
-			{ addresses: [address], api_url: api.url, ...more },
-			ctx(),
-		);
+	const connector = (more: Record<string, unknown> = {}, name?: string, world = tronWorld()) =>
+		new TronConnector('tr', 'tron', name, { addresses: [address], ...more }, ctx({}, world));
+	const tronWorld = () => new FakeWorld({ servers: { 'api.trongrid.io': api } });
 
 	test('TRX with its staked part and listed tokens; airdropped tokens are ignored', async () => {
 		answer = {
@@ -351,21 +387,12 @@ describe('tron', () => {
 	test('waits out a TronGrid suspension, which lasted up to 7 s when measured', async () => {
 		answer = { status: 200, body: { success: true, data: [] } };
 		suspended = 4;
-		const waits: number[] = [];
-		const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((
-			run: () => void,
-			ms: number,
-		) => {
-			waits.push(ms);
-			run();
-			return 0;
-		}) as never);
+		const world = tronWorld();
 		try {
-			const [acc] = await connector().fetch();
+			const [acc] = await connector({}, undefined, world).fetch();
 			expect(acc!.holdings!.positions).toEqual([]);
-			expect(waits.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThan(7000);
+			expect(world.waits.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThan(7000);
 		} finally {
-			timer.mockRestore();
 			suspended = 0;
 		}
 	});
@@ -400,17 +427,16 @@ describe('bitcoin', () => {
 		tx_count: 1,
 	});
 	let answer: { status: number; body: unknown };
-	const api = mockServer((_req, url) =>
-		url.pathname === `/address/${address}` ? json(answer.body, answer.status) : json({}, 404),
+	const api = fakeServer((_req, url) =>
+		url.pathname === `/api/address/${address}` ? json(answer.body, answer.status) : json({}, 404),
 	);
-	afterAll(() => api.stop());
 	const connector = (more: Record<string, unknown> = {}, name?: string) =>
 		new BitcoinConnector(
 			'btc',
 			'bitcoin',
 			name,
-			{ addresses: [address], api_url: api.url, ...more },
-			ctx(),
+			{ addresses: [address], ...more },
+			ctx({}, new FakeWorld({ servers: { 'mempool.space': api } })),
 		);
 
 	test('the balance is what came in minus what went out, a pending spend included', async () => {
@@ -461,7 +487,7 @@ describe('bitcoin', () => {
 // ---------------------------------------------------------------- Monobank
 
 describe('monobank', () => {
-	const now = Math.floor(Date.now() / 1000);
+	const now = Math.floor(NOW.getTime() / 1000);
 	const items = Array.from({ length: 3 }, (_, i) => ({
 		id: `tx${i}`,
 		time: now - (3 - i) * 3600,
@@ -475,7 +501,7 @@ describe('monobank', () => {
 		cashbackAmount: 0,
 		balance: [90000, 80000, 130000][i]! + 100000, // includes 1000 UAH credit limit
 	}));
-	const server = mockServer((req, url) => {
+	const server = fakeServer((req, url) => {
 		if (req.headers.get('x-token') !== 'tok')
 			return json({ errorDescription: "Unknown 'X-Token'" }, 403);
 		if (url.pathname === '/personal/client-info') {
@@ -509,7 +535,9 @@ describe('monobank', () => {
 		if (url.pathname.startsWith('/personal/statement/')) return json([]);
 		return json({}, 404);
 	});
-	afterAll(() => server.stop());
+	/** The context of a connector whose only server is this bank. */
+	const at = (bank: typeof server, state: Record<string, any> = {}) =>
+		ctx(state, new FakeWorld({ servers: { 'api.monobank.ua': bank } }));
 
 	test('cards as transaction accounts, own funds, jar transfers, jars as snapshots', async () => {
 		const state: Record<string, any> = {};
@@ -517,8 +545,8 @@ describe('monobank', () => {
 			'mono',
 			'monobank',
 			undefined,
-			{ token: 'tok', api_url: server.url, min_interval_ms: 0, accounts: ['1234'] },
-			ctx(state),
+			{ token: 'tok', accounts: ['1234'] },
+			at(server, state),
 		);
 		const accs = await c.fetch();
 		expect(accs.map((a) => a.key)).toEqual(['mono:acc1', 'mono:jar:jar1']);
@@ -563,7 +591,7 @@ describe('monobank', () => {
 			mcc,
 		});
 		const fetchCards = async (statements: Record<string, ReturnType<typeof op>[]>) => {
-			const bank = mockServer((_req, url) => {
+			const bank = fakeServer((_req, url) => {
 				if (url.pathname === '/personal/client-info') {
 					return json({
 						accounts: Object.keys(statements).map((id) => ({
@@ -581,15 +609,8 @@ describe('monobank', () => {
 				const [, , , id] = url.pathname.split('/');
 				return json([...(statements[id!] ?? [])].reverse());
 			});
-			const c = new MonobankConnector(
-				'mono',
-				'monobank',
-				undefined,
-				{ token: 'tok', api_url: bank.url, min_interval_ms: 0 },
-				ctx({}),
-			);
+			const c = new MonobankConnector('mono', 'monobank', undefined, { token: 'tok' }, at(bank));
 			const accs = await c.fetch();
-			bank.stop();
 			return Object.fromEntries(accs.flatMap((a) => a.transactions!).map((tx) => [tx.id, tx]));
 		};
 
@@ -635,7 +656,7 @@ describe('monobank', () => {
 	});
 
 	test('a currency code without a name stays a code', async () => {
-		const bank = mockServer((_req, url) => {
+		const bank = fakeServer((_req, url) => {
 			if (url.pathname === '/personal/client-info') {
 				return json({
 					accounts: [{ id: 'x', balance: 0, creditLimit: 0, type: 'black', currencyCode: 980 }],
@@ -643,22 +664,15 @@ describe('monobank', () => {
 			}
 			return json([{ ...items[0]!, operationAmount: -400, currencyCode: 36 }]);
 		});
-		const c = new MonobankConnector(
-			'mono',
-			'monobank',
-			undefined,
-			{ token: 'tok', api_url: bank.url, min_interval_ms: 0 },
-			ctx({}),
-		);
+		const c = new MonobankConnector('mono', 'monobank', undefined, { token: 'tok' }, at(bank));
 		const accs = await c.fetch();
-		bank.stop();
 		expect(accs[0]!.transactions![0]!.original).toEqual({ amount: '-4', currency: '36' });
 	});
 
 	test('an idle card costs one request on the next pass', async () => {
 		const old = now - 200 * 86400;
 		let requests: Record<string, number> = {};
-		const idle = mockServer((_req, url) => {
+		const idle = fakeServer((_req, url) => {
 			if (url.pathname === '/personal/client-info') {
 				return json({
 					accounts: ['empty', 'stale'].map((id) => ({
@@ -682,8 +696,8 @@ describe('monobank', () => {
 			'mono',
 			'monobank',
 			undefined,
-			{ token: 'tok', api_url: idle.url, min_interval_ms: 0, history_days: 308 },
-			ctx({}),
+			{ token: 'tok', history_days: 308 },
+			at(idle),
 		);
 
 		await c.fetch();
@@ -692,13 +706,12 @@ describe('monobank', () => {
 
 		requests = {};
 		await c.fetch();
-		idle.stop();
 		expect(requests).toEqual({ empty: 1, stale: 1 });
 	});
 
 	test("same-second operations keep the API's order", async () => {
 		const t = now - 100;
-		const srv = mockServer((_req, url) => {
+		const srv = fakeServer((_req, url) => {
 			if (url.pathname === '/personal/client-info') {
 				return json({
 					accounts: [{ id: 'x', balance: 0, creditLimit: 0, type: 'black', currencyCode: 980 }],
@@ -738,22 +751,15 @@ describe('monobank', () => {
 			'm',
 			'monobank',
 			undefined,
-			{ token: 'tok', api_url: srv.url, min_interval_ms: 0, jars: false },
-			ctx(),
+			{ token: 'tok', jars: false },
+			at(srv),
 		);
 		const [acc] = await c.fetch();
 		expect(acc!.transactions!.map((x) => x.id)).toEqual(['aaa-buy', 'zzz-fee']);
-		srv.stop();
 	});
 
 	test('bad token surfaces an error', async () => {
-		const c = new MonobankConnector(
-			'mono',
-			'monobank',
-			undefined,
-			{ token: 'bad', api_url: server.url, min_interval_ms: 0 },
-			ctx(),
-		);
+		const c = new MonobankConnector('mono', 'monobank', undefined, { token: 'bad' }, at(server));
 		await expect(c.fetch()).rejects.toThrow(/403/);
 	});
 
@@ -762,8 +768,8 @@ describe('monobank', () => {
 			'mono',
 			'monobank',
 			undefined,
-			{ token: 'tok', api_url: server.url, min_interval_ms: 0, accounts: ['1234'] },
-			ctx(),
+			{ token: 'tok', accounts: ['1234'] },
+			at(server),
 		);
 		const [card] = await c.fetch();
 		expect(card!.transactions![0]!.description).toBe('Shop 0 [mcc 5411]');
@@ -775,18 +781,157 @@ describe('monobank', () => {
 			'mono',
 			'monobank',
 			undefined,
-			{
-				token: 'tok',
-				api_url: server.url,
-				min_interval_ms: 0,
-				accounts: ['1234'],
-				categories: false,
-			},
-			ctx(),
+			{ token: 'tok', accounts: ['1234'], categories: false },
+			at(server),
 		);
 		const [card] = await c.fetch();
 		expect(card!.transactions![0]!.description).toBe('Shop 0');
 		expect(c.spendingRules()).toEqual([]);
+	});
+	const card = (id: string) => ({
+		id,
+		balance: 0,
+		creditLimit: 0,
+		type: 'black',
+		currencyCode: 980,
+	});
+	const op = (id: string, time: number) => ({ ...items[0]!, id, time });
+
+	/**
+	 * One connector with a bank and a clock of its own. The bank gives up after ten requests: a
+	 * loop that never ends fails its case instead of hanging the run.
+	 */
+	const limited = (
+		handler: Handler,
+		state: Record<string, any> = {},
+		saveState: () => void = () => {},
+	) => {
+		let asked = 0;
+		const bank = fakeServer((req, url) => {
+			if (++asked > 10) throw new Error('asked too often');
+			return handler(req, url);
+		});
+		const world = new FakeWorld({ servers: { 'api.monobank.ua': bank } });
+		const connector = new MonobankConnector(
+			'mono',
+			'monobank',
+			undefined,
+			{ token: 'tok' },
+			{ ...ctx(state, world), saveState },
+		);
+		return { connector, bank, world };
+	};
+	const oneCard =
+		(statement: (url: URL) => unknown = () => []): Handler =>
+		(_req, url) =>
+			json(url.pathname === '/personal/client-info' ? { accounts: [card('x')] } : statement(url));
+	const jarOnly = {
+		accounts: [],
+		jars: [{ id: 'j', title: 'Trip', currencyCode: 980, balance: 100 }],
+	};
+
+	describe('the rate limit', () => {
+		test('a request waits until a minute after the one before', async () => {
+			const { connector, bank, world } = limited(oneCard());
+			await connector.fetch();
+			expect(bank.calls).toHaveLength(2);
+			expect(world.waits).toEqual([61_000]);
+		});
+
+		test('a restart within the minute waits for the rest of it', async () => {
+			const { connector, world } = limited(oneCard(), { lastCallAt: NOW.getTime() - 20_000 });
+			await connector.fetch();
+			expect(world.waits[0]).toBe(41_000);
+		});
+
+		test('the time of a request is saved before the request is sent', async () => {
+			const state: Record<string, any> = {};
+			let saved: unknown;
+			const seen: unknown[] = [];
+			const answer = oneCard();
+			const { connector } = limited(
+				(req, url) => {
+					seen.push(saved);
+					return seen.length === 1 ? json({}, 429) : answer(req, url);
+				},
+				state,
+				() => (saved = state.lastCallAt),
+			);
+			await connector.fetch();
+			expect(seen).toEqual([0, 1, 2].map((i) => NOW.getTime() + i * 61_000));
+		});
+
+		test('a 429 is asked again after the interval', async () => {
+			let asked = 0;
+			const { connector, world } = limited(() => (++asked <= 2 ? json({}, 429) : json(jarOnly)));
+			const accounts = await connector.fetch();
+			expect(accounts.map((a) => a.key)).toEqual(['mono:jar:j']);
+			expect(world.waits).toEqual([61_000, 61_000]);
+		});
+
+		test('the third 429 fails the connector', async () => {
+			const { connector, bank } = limited(() => json({}, 429));
+			await expect(connector.fetch()).rejects.toThrow('HTTP 429');
+			expect(bank.calls).toHaveLength(3);
+		});
+
+		test('a network failure is asked again once, after a second', async () => {
+			let asked = 0;
+			const failing = (times: number) => () => {
+				if (++asked <= times) throw new Error('connection reset');
+				return json(jarOnly);
+			};
+
+			const once = limited(failing(1));
+			const accounts = await once.connector.fetch();
+			expect(accounts.map((a) => a.key)).toEqual(['mono:jar:j']);
+			expect(once.world.waits[0]).toBe(1000);
+
+			asked = 0;
+			const twice = limited(failing(2));
+			await expect(twice.connector.fetch()).rejects.toThrow('connection reset');
+			expect(twice.bank.calls).toHaveLength(2);
+		});
+	});
+
+	describe('the statement', () => {
+		const statements = (bank: { calls: { path: string }[] }) =>
+			bank.calls.map((c) => c.path).filter((p) => p.startsWith('/personal/statement/'));
+		/** 500 operations a second apart, newest first: a full page. */
+		const fullPage = Array.from({ length: 500 }, (_, i) => op(`op${i}`, now - 100 - i));
+
+		test('the first import asks for 31 days up to now', async () => {
+			const { connector, bank } = limited(oneCard());
+			await connector.fetch();
+			expect(statements(bank)).toEqual([`/personal/statement/x/${now - 31 * 86400}/${now}`]);
+		});
+
+		test('a full page goes on below its oldest operation', async () => {
+			const oldest = now - 599;
+			const from = now - 31 * 86400;
+			const { connector, bank } = limited(
+				oneCard((url) =>
+					url.pathname.endsWith(`/${now}`) ? fullPage : [fullPage[499]!, op('last', oldest - 1)],
+				),
+			);
+			const [account] = await connector.fetch();
+			expect(statements(bank)).toEqual([
+				`/personal/statement/x/${from}/${now}`,
+				`/personal/statement/x/${from}/${oldest}`,
+			]);
+			expect(account!.transactions!.map((t) => t.id)).toEqual([
+				'last',
+				...fullPage.map((x) => x.id).reverse(),
+			]);
+		});
+
+		test('a full page within one second does not ask for itself again', async () => {
+			const { connector, bank } = limited(
+				oneCard(() => Array.from({ length: 500 }, (_, i) => op(`op${i}`, now))),
+			);
+			await connector.fetch();
+			expect(statements(bank)).toHaveLength(1);
+		});
 	});
 });
 
@@ -847,7 +992,86 @@ describe('mcc rules', () => {
 	});
 });
 
+// ---------------------------------------------------------------- the world
+
+test('a connector is built with the world it was given', async () => {
+	const world = new FakeWorld({ time: new Date('2029-03-04T05:06:07Z') });
+	const dir = mkdtempSync(join(tmpdir(), 'wf-sync-build-'));
+	try {
+		const config = {
+			...makeConfig(dir),
+			connectors: [{ id: 'cash', type: 'manual', enabled: true, options: {} }],
+		};
+
+		const { connectors } = await buildConnectors(
+			config,
+			new State(config.stateFile),
+			world,
+			ctx().log,
+		);
+
+		expect(connectors.map((c) => c.now().toISOString())).toEqual(['2029-03-04T05:06:07.000Z']);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 // ---------------------------------------------------------------- plugins
+
+test('a plugin outside the repo reaches the network through the same world', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'wf-sync-plugin-'));
+	writeFileSync(
+		join(dir, 'remote-bank.ts'),
+		`import { Connector, HoldingsSnapshot, type AccountData } from 'wf-sync';
+
+export default class RemoteBank extends Connector {
+	async fetch(): Promise<AccountData[]> {
+		const { balance } = await this.http<{ balance: number }>('https://bank.example/balance');
+		await this.sleep(2000);
+		const raw = await this.request('https://bank.example/currency');
+		const currency = await raw.text();
+		const snap = new HoldingsSnapshot();
+		snap.addCash(currency, String(balance));
+		const name = this.now().toISOString();
+		return [{ key: this.id, name, currency, accountType: 'CASH', holdings: snap }];
+	}
+}
+`,
+	);
+	const bank = fakeServer((_req, url) =>
+		url.pathname === '/balance' ? json({ balance: 17 }) : new Response('PLN'),
+	);
+	const world = new FakeWorld({ servers: { 'bank.example': bank } });
+	try {
+		const Cls = await resolveConnector('./remote-bank.ts', dir);
+		const c = new Cls('remote', './remote-bank.ts', undefined, {}, ctx({}, world));
+
+		const [acc] = await c.fetch();
+
+		expect(acc!.holdings!.cash).toEqual({ PLN: '17' });
+		expect(acc!.name).toBe(new Date(NOW.getTime() + 2000).toISOString());
+		expect(world.waits).toEqual([2000]);
+		expect(bank.calls.map((x) => x.path)).toEqual(['/balance', '/currency']);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('the SDK gives no way around the world', async () => {
+	expect(Object.keys(await import('../src/sdk.ts')).sort()).toEqual([
+		'Connector',
+		'HoldingsSnapshot',
+		'HttpError',
+		'abs',
+		'add',
+		'cmp',
+		'fromUnits',
+		'isZero',
+		'neg',
+		'sub',
+		'toNumber',
+	]);
+});
 
 test('plugin loading by path', async () => {
 	const Cls = await resolveConnector('./example-bank.ts', `${import.meta.dir}/../plugins`);

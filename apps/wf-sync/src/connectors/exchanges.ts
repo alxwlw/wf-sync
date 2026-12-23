@@ -12,15 +12,12 @@
  *   exchange              — ccxt id, only for type "ccxt"
  */
 
-import ccxt, { type Exchange } from 'ccxt';
-
 import { fromFixed, isZero, toFixed } from '../decimal.ts';
 import { arr, errorMessage, path, str } from '../json.ts';
 import { type AccountData, HoldingsSnapshot } from '../models.ts';
 import { isFiat, normalizeSymbol } from '../symbols.ts';
+import type { ExchangeClient } from '../world.ts';
 import { Connector } from './base.ts';
-
-type ExchangeCtor = new (cfg: object) => Exchange;
 
 const DEFAULT_WALLETS: Record<string, (string | null)[]> = {
 	binance: ['spot', 'funding'],
@@ -44,26 +41,22 @@ const PRETTY: Record<string, string> = {
 };
 
 export class ExchangeConnector extends Connector {
-	private exchange?: Exchange;
+	private exchange?: ExchangeClient;
 
 	get exchangeId(): string {
 		return this.type === 'ccxt' ? this.opt('exchange') : this.type;
 	}
 
-	protected client(): Exchange {
+	private client(): ExchangeClient {
 		if (this.exchange) return this.exchange;
-		const exchangeClass = (ccxt as unknown as Record<string, ExchangeCtor | undefined>)[
-			this.exchangeId
-		];
-		if (!exchangeClass) throw new Error(`[${this.id}] ccxt has no exchange '${this.exchangeId}'`);
-		this.exchange = new exchangeClass({
+		const exchange = this.ctx.world.exchange(this.exchangeId, {
 			apiKey: this.opt('api_key'),
 			secret: this.opt('secret'),
 			password: this.optional<string | undefined>('password', undefined),
-			enableRateLimit: true,
-			timeout: 30_000,
 		});
-		return this.exchange;
+		if (!exchange) throw new Error(`[${this.id}] ccxt has no exchange '${this.exchangeId}'`);
+		this.exchange = exchange;
+		return exchange;
 	}
 
 	async fetch(): Promise<AccountData[]> {
@@ -130,7 +123,7 @@ export class ExchangeConnector extends Connector {
 	}
 
 	/** Earn/savings balances that fetchBalance doesn't include. null = couldn't read (only warns). */
-	private async fetchEarn(ex: Exchange, id: string): Promise<[string, string][] | null> {
+	private async fetchEarn(ex: ExchangeClient, id: string): Promise<[string, string][] | null> {
 		const out: [string, string][] = [];
 		// ccxt's implicit endpoints aren't in its typings.
 		const api = ex as unknown as Record<string, ((p?: object) => Promise<unknown>) | undefined>;

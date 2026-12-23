@@ -56,8 +56,7 @@ export class ZerionConnector extends Connector {
 		const headers = { authorization: `Basic ${btoa(`${this.opt('api_key')}:`)}` };
 
 		const items: unknown[] = [];
-		let url: string | undefined =
-			`${this.optional<string>('api_url', API)}/wallets/${address}/positions/?${params.toString()}`;
+		let url: string | undefined = `${API}/wallets/${address}/positions/?${params.toString()}`;
 		while (url) {
 			const page: unknown = await this.http(url, { headers });
 			items.push(...arr(path(page, 'data')));

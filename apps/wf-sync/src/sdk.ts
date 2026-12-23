@@ -8,7 +8,7 @@
 
 export { Connector, type ConnectorContext } from './connectors/base.ts';
 export { abs, add, cmp, type Dec, fromUnits, isZero, neg, sub, toNumber } from './decimal.ts';
-export { HttpError, request, requestJson, type RequestOptions, sleep } from './http.ts';
+export { HttpError, type RequestOptions } from './http.ts';
 export {
 	type AccountData,
 	type AccountType,
@@ -20,3 +20,4 @@ export {
 	type SpendingRule,
 	type TransactionsAccount,
 } from './models.ts';
+export type { World } from './world.ts';

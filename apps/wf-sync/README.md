@@ -232,8 +232,10 @@ connectors:
 ```
 
 `import … from 'wf-sync'` works from any folder: wf-sync registers the module before loading plugins. It
-exports `Connector`, `HoldingsSnapshot`, decimal helpers (`add`, `fromUnits`, …) and
-`requestJson`. Return a snapshot (`holdings`: positions + cash) or operations (`transactions` +
+exports `Connector`, `HoldingsSnapshot` and decimal helpers (`add`, `fromUnits`, …). A connector reaches the
+network with `this.http` (JSON) or `this.request` (the response as it is), reads the time with `this.now()` and
+pauses with `this.sleep(ms)`: in a test it gets another `ctx.world` (`wf-sync` exports its type, `World`),
+and nothing goes out. Return a snapshot (`holdings`: positions + cash) or operations (`transactions` +
 `currentBalance`), never both: that is an error of the connector, and nothing of it is written on that
 pass. The engine does accounts, assets, prices, dedupe, opening balance and reconciliation.
 `this.stored(key, init)` is persistent per-connector state (cursors); `onSynced()` runs after a successful
@@ -274,15 +276,19 @@ does not read it, except two names that belong to `original`: do not use `operat
 pnpm exec moon run wf-sync:lint wf-sync:format wf-sync:typecheck wf-sync:test
 ```
 
-Tests run every connector that calls an API against a mocked one (exchanges, Zerion, TronGrid, mempool.space,
-Monobank). The engine runs on a Wealthfolio kept in memory, the REST client on a fake server, and one shared
+Tests run on a world of tables (`tests/fake-world.ts`): its servers and exchanges are written in the test, and a
+pause only moves its clock. One file, `tests/world.test.ts`, opens a socket: for the real world and for the
+process. Every connector that calls an API runs against a mocked one (exchanges, Zerion, TronGrid,
+mempool.space, Monobank). The engine runs on a Wealthfolio kept in memory, the REST client on a fake server, and one shared
 set of tests holds the two to the same behaviour. The price rules run on a table (`tests/table-prices.ts`),
 the network source of prices on fake answers. The engine was also checked against a locally built
 Wealthfolio server.
 
 ```text
 src/
-  cli.ts            run / daemon / dry-run / check
+  cli.ts            the commands (run / daemon / dry-run / check / report) and `main`
+  world.ts          the network, the clock, pauses and exchanges, as one interface
+  world-real.ts     the real one; a test passes its own
   engine.ts         one sync pass
   book.ts           what to write and what the balance becomes
   state.ts          the state file

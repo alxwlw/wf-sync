@@ -7,17 +7,17 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 
 import { SyncEngine } from '../src/engine.ts';
-import { createLogger } from '../src/log.ts';
 import { HoldingsSnapshot } from '../src/models.ts';
 import { spendingReport } from '../src/report.ts';
 import { State } from '../src/state.ts';
 import { WealthfolioClient } from '../src/wealthfolio-http.ts';
-import { CategorizingConnector, makeConfig, NOW, StaticConnector } from './engine-fakes.ts';
-import { ctx } from './helpers.ts';
-import { fakeWealthfolio } from './wealthfolio-server.ts';
+import { CategorizingConnector, makeConfig, StaticConnector } from './engine-fakes.ts';
+import { FakeWorld, NOW } from './fake-world.ts';
+import { ctx, quietLog } from './helpers.ts';
+import { fakeWealthfolio, WEALTHFOLIO } from './wealthfolio-server.ts';
 import { TablePrices } from './table-prices.ts';
 
 describe('requests to Wealthfolio', () => {
@@ -26,12 +26,7 @@ describe('requests to Wealthfolio', () => {
 	// Not the currency of the fixtures: the request below has to take it from here.
 	const config = { ...makeConfig(dir), baseCurrency: 'EUR' };
 
-	beforeAll(() => {
-		setSystemTime(NOW);
-	});
 	afterAll(() => {
-		setSystemTime();
-		wf.stop();
 		rmSync(dir, { recursive: true, force: true });
 	});
 
@@ -119,13 +114,15 @@ describe('requests to Wealthfolio', () => {
 			},
 		];
 
-		const client = new WealthfolioClient(wf.url, 'pw', createLogger('test'));
+		const world = new FakeWorld({ servers: { 'wealthfolio.test': wf } });
+		const client = new WealthfolioClient(WEALTHFOLIO, 'pw', world, quietLog);
 		const summary = await new SyncEngine(
 			config,
 			state,
 			client,
 			new TablePrices(),
-			createLogger('test'),
+			world,
+			quietLog,
 		).run([exchange, bank]);
 		expect(summary.failed).toEqual([]);
 		await spendingReport(client, 'Bills', NOW);
