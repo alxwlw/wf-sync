@@ -73,9 +73,13 @@ branch and `dirty` before the diff), so run it from an up-to-date `main`.
    connectors you use, and add a field to the 1Password item for each `${NAME}` left, named as the variable.
 3. From `apps/wf-sync/deploy`, run `dokploy-rollout.sh --check`: it reads only and prints the compose and
    `config.yaml` diffs and each env name as new, changed, same or removed. Then `dokploy-rollout.sh --apply`
-   finds or creates the app, replaces its env and config, deploys, waits for the node and for a finished sync pass. Run
-   it again after any change to the item or the config. The Wealthfolio session belongs to the host name:
-   log in again on the new address.
+   finds or creates the app, replaces its env and config, deploys, waits for the node and for a finished sync pass.
+   It asks `wf-sync status` in the container about the pass, for up to 30 minutes (`WF_PASS_WAIT_MINUTES`), and
+   restarts the container once if it kept running with the old `config.yaml` or if its first pass broke off. It
+   stops at once when the daemon does not stay up. It ends with the `status` output: a failed connector fails the
+   rollout, with the app deployed. Both `--check` and `--apply` refuse an image without the `status` command. Run
+   it again after any change to the item or the config. The Wealthfolio session belongs to the host name: log in
+   again on the new address.
 
 To switch a connector on, add its entry to `config.yaml`, add a field to the 1Password item for each
 `${NAME}` of the entry, named as the variable, and run the rollout: nothing in the repository changes. The

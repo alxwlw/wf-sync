@@ -7,6 +7,12 @@
 #   --apply  writes compose, env and config.yaml to Dokploy, deploys (containers whose config changed are
 #            recreated), waits for Wealthfolio on its tailnet node, https://$TS_NODE.<tailnet>.ts.net, the only way
 #            in (no port on the host), and for a finished sync pass.
+# The pass is what `wf-sync status` in the wf-sync container says about it, asked every 5 seconds for up to
+# WF_PASS_WAIT_MINUTES (default 30); no log is read for it. The container is restarted once first, when it runs
+# since before config.yaml was written (it read the old one), or when its first pass broke off (it began before
+# Wealthfolio was up, and the next is interval_minutes away). A container that restarts itself stops the wait.
+# A failed connector fails the rollout with the app deployed; on anything else that is not a clean pass the last
+# 20 lines of the log follow. An image without a healthcheck is older than `status` and is refused.
 # The env comes from 1Password (op-init.sh creates the item), config.yaml from WF_SYNC_CONFIG_FILE: it holds no
 # secrets, only ${NAME} references to that env.
 # The names that wf-sync gets are those references: the image lists them (`wf-sync env`), and each is read from
@@ -48,6 +54,10 @@ case ${1:-} in
 *) die 'usage: dokploy-rollout.sh --check | --apply' ;;
 esac
 
+PASS_WAIT_MINUTES=${WF_PASS_WAIT_MINUTES:-30}
+# A leading zero is refused too: bash arithmetic would read it as octal.
+[[ $PASS_WAIT_MINUTES =~ ^[1-9][0-9]*$ ]] || die "WF_PASS_WAIT_MINUTES must be a whole number of minutes, not '$PASS_WAIT_MINUTES'"
+
 [ -f "$COMPOSE_FILE" ] || die "no $COMPOSE_FILE here: run from apps/wf-sync/deploy"
 checkout_head=$(git rev-parse --short HEAD 2>/dev/null || echo 'no git')
 checkout_branch=$(git branch --show-current 2>/dev/null || true)
@@ -83,6 +93,9 @@ listing=$(docker run --rm -i --network none "$sync_image" env -c /dev/stdin <"$C
 	die "cannot list the names of $CONFIG_FILE: the config is refused (see above), or the image is older than the env command"
 refs=()
 [ -z "$listing" ] || mapfile -t refs <<<"$listing"
+# The healthcheck came with the `status` command, which --apply asks about the first pass.
+[ "$(docker image inspect -f '{{if .Config.Healthcheck}}yes{{end}}' "$sync_image")" = yes ] ||
+	die "$sync_image has no healthcheck: it is older than the status command"
 
 sync_names=()
 declare -A sync_values=()
@@ -302,6 +315,8 @@ if [ -z "$mount_id" ]; then
 else
 	jq -Rs --arg id "$mount_id" '{mountId: $id, content: .}' "$CONFIG_FILE" | post mounts.update >/dev/null
 fi
+# A container that started no later than this second may have read the old config.yaml.
+config_written=$(date +%s)
 
 echo "Dokploy: deploying $app_name"
 jq -n --arg id "$compose_id" '{composeId: $id}' | post compose.deploy >/dev/null
@@ -330,27 +345,66 @@ done
 node=$(tailscale status --json | jq -r --arg n "$TS_NODE.$suffix." '[.Peer[]? | select(.DNSName == $n)] | first // empty | "\(.ID) tags=\(.Tags // [] | join(","))"')
 echo "  node $TS_NODE.$suffix: ${node:-not in tailscale status}"
 
-# config.yaml is a single-file bind mount and is read once at startup, and a deploy that
-# leaves the service unchanged doesn't recreate the container: only a restart applies it.
 sync_container=$(docker ps -qf "label=com.docker.compose.project=$app_name" -f 'label=com.docker.compose.service=wf-sync')
 [ -n "$sync_container" ] || die 'the wf-sync container is not running'
-restarted=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-docker restart "$sync_container" >/dev/null
 
-# A restart starts a pass by itself. Don't run `check` next to it: the two share the sources'
-# rate limits and it fails on 429. A first Monobank import takes minutes, hence the long wait.
-echo 'wf-sync: waiting for the first pass'
-result=""
-for _ in $(seq 1 120); do
-	result=$(docker logs --since "$restarted" "$sync_container" 2>&1 | grep -F 'Done: ' | tail -1 || true)
-	[ -n "$result" ] && break
-	sleep 5
-done
-[ -n "$result" ] || die 'no finished pass after 10 minutes; see the logs of the wf-sync container'
-echo "$result"
-if docker logs --since "$restarted" "$sync_container" 2>&1 | grep -F ' ERROR '; then
-	die 'a connector failed (see above); the app is deployed'
+# When the container started, as docker writes it.
+started_at() {
+	docker inspect -f '{{.State.StartedAt}}' "$sync_container"
+}
+
+# Sets `code` and `report`: what `status` says about a pass that began since $started. Don't run `check`
+# next to the daemon instead: the two share the sources' rate limits and it fails on 429.
+pass_status() {
+	code=0
+	report=$(docker exec "$sync_container" bun src/cli.ts status --since "$started" 2>&1) || code=$?
+}
+
+# Prints what `status` said and the end of the log, as it is, and stops.
+pass_failed() {
+	echo "$report"
+	docker logs --tail 20 "$sync_container" 2>&1 || true
+	die "$1"
+}
+
+# config.yaml is a single-file bind mount and is read once at startup, and a deploy that leaves the service
+# unchanged doesn't recreate the container: only a restart applies it. It also starts a pass at once.
+started=$(started_at)
+started_seconds=$(date -d "$started" +%s)
+restart=""
+if [ "$started_seconds" -le "$config_written" ]; then
+	restart='it runs since before config.yaml was written'
+else
+	pass_status
+	[ "$code" != 1 ] || restart='status exit code 1'
 fi
+if [ -n "$restart" ]; then
+	echo "wf-sync: restarting the container: $restart"
+	# This sets RestartCount back to 0: what it counts from here on are the daemon's own exits.
+	docker restart "$sync_container" >/dev/null
+	started=$(started_at)
+	code=3
+	report='No answer from status since the restart'
+fi
+
+# A first Monobank import takes long, hence the long wait.
+echo 'wf-sync: waiting for the first pass'
+for _ in $(seq 1 $((PASS_WAIT_MINUTES * 60 / 5))); do
+	[ "$code" = 3 ] || break
+	sleep 5
+	restarts=$(docker inspect -f '{{.RestartCount}}' "$sync_container")
+	[ "$restarts" = 0 ] || pass_failed "the wf-sync container restarted $restarts time(s): the daemon does not stay up"
+	pass_status
+done
+case $code in
+0) echo "$report" ;;
+2)
+	echo "$report"
+	die 'a connector failed (see above); the app is deployed'
+	;;
+3) pass_failed "no finished pass after $PASS_WAIT_MINUTES minute(s)" ;;
+*) pass_failed "the first pass did not go through (status exit code $code)" ;;
+esac
 
 echo
 echo "Wealthfolio: $origin  (password: $OP_ITEM/WF_PASSWORD)"
