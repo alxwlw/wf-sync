@@ -6,12 +6,13 @@
  *   wf-sync daemon   [--config config.yaml]   sync every interval_minutes
  *   wf-sync dry-run  [--config config.yaml]   what would be written, nothing goes to Wealthfolio
  *   wf-sync check    [--config config.yaml]   test each connector and the Wealthfolio login
+ *   wf-sync env      [--config config.yaml]   the variables the config refers to, one per line
  *   wf-sync report <category>                 what a top-level category cost, per subcategory and month
  */
 
 import { parseArgs } from 'node:util';
 
-import { loadConfig } from './config.ts';
+import { envReferences, loadConfig, readConfig } from './config.ts';
 import { buildConnectors, type RunSummary, SyncEngine } from './engine.ts';
 import { errorMessage } from './json.ts';
 import { createLogger, type Logger, parseLevel } from './log.ts';
@@ -22,7 +23,7 @@ import { WealthfolioClient } from './wealthfolio-http.ts';
 import type { World } from './world.ts';
 import { realWorld } from './world-real.ts';
 
-const USAGE = `Usage: wf-sync <run|daemon|dry-run|check|report <category>> [--config path] [--verbose]`;
+const USAGE = `Usage: wf-sync <run|daemon|dry-run|check|env|report <category>> [--config path] [--verbose]`;
 
 /** The process around main: what it reads besides its arguments, and where it writes. */
 export interface Host {
@@ -57,6 +58,13 @@ async function runCommand(args: string[], world: World, host: Host): Promise<num
 	if (values.help || !command) {
 		host.out(USAGE);
 		return values.help ? 0 : 1;
+	}
+	// Before loadConfig: it refuses a config whose variables are not set.
+	if (command === 'env') {
+		for (const { name, required } of envReferences(await readConfig(values.config))) {
+			host.out(`${name} ${required ? 'required' : 'optional'}`);
+		}
+		return 0;
 	}
 
 	const log = createLogger(

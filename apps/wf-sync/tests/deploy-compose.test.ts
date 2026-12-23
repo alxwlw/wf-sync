@@ -1,11 +1,14 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { describe, expect, test } from 'bun:test';
 import { parse } from 'yaml';
 
-const compose = parse(
-	readFileSync(new URL('../deploy/docker-compose.dokploy.yml', import.meta.url), 'utf8'),
-);
+import { envReferences } from '../src/config.ts';
+
+const DEPLOY = join(import.meta.dir, '..', 'deploy');
+const text = readFileSync(join(DEPLOY, 'docker-compose.dokploy.yml'), 'utf8');
+const compose = parse(text);
 
 describe('deploy/docker-compose.dokploy.yml', () => {
 	test('no service publishes a port on the host', () => {
@@ -39,5 +42,24 @@ describe('deploy/docker-compose.dokploy.yml', () => {
 			'${TS_CERT_DOMAIN}:443': { Handlers: { '/': { Proxy: 'http://wealthfolio:8088' } } },
 		});
 		expect(serve.AllowFunnel).toBeUndefined();
+	});
+
+	test('the sync gets its secrets from config.yaml, not from a list', () => {
+		expect(compose.services['wf-sync'].environment).toEqual({ TZ: '${TZ:-UTC}' });
+		expect(text.match(/^ +# @config-env$/gm)).toHaveLength(1);
+		const example = readFileSync(join(import.meta.dir, '..', 'config.example.yaml'), 'utf8');
+		const names = envReferences(example)
+			.map((reference) => reference.name)
+			.filter((name) => name !== 'WF_PASSWORD');
+		for (const file of readdirSync(DEPLOY)) {
+			const content = readFileSync(join(DEPLOY, file), 'utf8');
+			for (const name of [...names, 'GATE_', 'HTX_']) {
+				expect({ file, name, found: content.includes(name) }).toEqual({
+					file,
+					name,
+					found: false,
+				});
+			}
+		}
 	});
 });

@@ -8,3 +8,12 @@ fileGroups:
   sources:
     - 'src/**/*'
     - 'plugins/**/*'
+
+tasks:
+  test:
+    # The tests read the example files and the deploy scripts; the inherited inputs stay.
+    inputs:
+      - 'deploy/**/*'
+      - '.env.example'
+      - 'config.example.yaml'
+      - 'docker-compose.yml'

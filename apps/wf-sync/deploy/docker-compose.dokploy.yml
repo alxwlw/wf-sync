@@ -1,5 +1,6 @@
-# Wealthfolio + wf-sync as a Dokploy compose app (source type raw). dokploy-rollout.sh uploads this
-# file, the env and config.yaml; Dokploy keeps config.yaml in ../files/, next to this file's code/.
+# Wealthfolio + wf-sync as a Dokploy compose app (source type raw). dokploy-rollout.sh uploads a copy of
+# this file with the variable names of wf-sync written in, the env and config.yaml; Dokploy keeps config.yaml
+# in ../files/, next to the copy's code/.
 #
 # The UI is reachable only from the tailnet, through the `tailscale` service below. It is a tailnet node of its own
 # (wealthfolio.<tailnet>.ts.net, tag:apps): its serve terminates HTTPS on 443 and proxies to wealthfolio:8088 by
@@ -78,27 +79,11 @@ services:
     restart: unless-stopped
     logging: *logging
     depends_on: [wealthfolio]
-    # A list, not env_file: the sync has no use for WF_SECRET_KEY.
+    # dokploy-rollout.sh writes the names that config.yaml refers to in place of the marker below. A list, not
+    # env_file: the sync has no use for WF_SECRET_KEY.
     environment:
-      WF_PASSWORD: ${WF_PASSWORD}
-      BINANCE_API_KEY: ${BINANCE_API_KEY:-}
-      BINANCE_SECRET: ${BINANCE_SECRET:-}
-      OKX_API_KEY: ${OKX_API_KEY:-}
-      OKX_SECRET: ${OKX_SECRET:-}
-      OKX_PASSPHRASE: ${OKX_PASSPHRASE:-}
-      KRAKEN_API_KEY: ${KRAKEN_API_KEY:-}
-      KRAKEN_SECRET: ${KRAKEN_SECRET:-}
-      WHITEBIT_API_KEY: ${WHITEBIT_API_KEY:-}
-      WHITEBIT_SECRET: ${WHITEBIT_SECRET:-}
-      BYBIT_API_KEY: ${BYBIT_API_KEY:-}
-      BYBIT_SECRET: ${BYBIT_SECRET:-}
-      GATE_API_KEY: ${GATE_API_KEY:-}
-      GATE_SECRET: ${GATE_SECRET:-}
-      HTX_API_KEY: ${HTX_API_KEY:-}
-      HTX_SECRET: ${HTX_SECRET:-}
-      ZERION_API_KEY: ${ZERION_API_KEY:-}
-      MONOBANK_TOKEN: ${MONOBANK_TOKEN:-}
       TZ: ${TZ:-UTC}
+      # @config-env
     volumes:
       - ../files/config.yaml:/app/config.yaml:ro
       - wf-sync-data:/app/data

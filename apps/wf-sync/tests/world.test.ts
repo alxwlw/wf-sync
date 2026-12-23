@@ -133,7 +133,7 @@ describe('the process', () => {
 		const child = spawn(['--help'], tmpdir());
 		const [out, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
 		expect(out).toBe(
-			'Usage: wf-sync <run|daemon|dry-run|check|report <category>> [--config path] [--verbose]\n',
+			'Usage: wf-sync <run|daemon|dry-run|check|env|report <category>> [--config path] [--verbose]\n',
 		);
 		expect(code).toBe(0);
 	});

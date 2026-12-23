@@ -9,6 +9,10 @@
 #            in (no port on the host), and for a finished sync pass.
 # The env comes from 1Password (op-init.sh creates the item), config.yaml from WF_SYNC_CONFIG_FILE: it holds no
 # secrets, only ${NAME} references to that env.
+# The names that wf-sync gets are those references: the image lists them (`wf-sync env`), and each is read from
+# the 1Password field of the same name and written into the compose in place of its `# @config-env` line. Both
+# --check and --apply refuse, before Tailscale and Dokploy are asked anything, when the image cannot list them,
+# when a ${NAME} without a default has no value, and when a reference names one of the rollout's own settings.
 # TS_AUTHKEY is a single-use, pre-approved, tag:apps auth key that expires in an hour. It is minted through the
 # Tailscale API with the OAuth client from 1Password (TS_KEY_REF), only while the tailnet has no $TS_NODE node;
 # otherwise the stored key is kept, so the sidecar isn't recreated. The OAuth secret itself never leaves this
@@ -32,18 +36,6 @@ PROJECT=wf-sync
 APP=wealthfolio
 # TS_HOSTNAME of the compose's tailscale service.
 TS_NODE=wealthfolio
-# Added to the 1Password item as each connector is switched on; absent ones are skipped.
-CONNECTOR_VARS=(
-	BINANCE_API_KEY BINANCE_SECRET
-	OKX_API_KEY OKX_SECRET OKX_PASSPHRASE
-	KRAKEN_API_KEY KRAKEN_SECRET
-	WHITEBIT_API_KEY WHITEBIT_SECRET
-	BYBIT_API_KEY BYBIT_SECRET
-	GATE_API_KEY GATE_SECRET
-	HTX_API_KEY HTX_SECRET
-	ZERION_API_KEY
-	MONOBANK_TOKEN
-)
 
 die() {
 	echo "rollout: $*" >&2
@@ -79,9 +71,67 @@ dokploy_key=$(required_field DOKPLOY_API_KEY)
 CURL_CFG=$(mktemp)
 TS_CFG=$(mktemp)
 BODY=$(mktemp)
-trap 'rm -f "$CURL_CFG" "$TS_CFG" "$BODY"' EXIT
+RENDERED=$(mktemp)
+trap 'rm -f "$CURL_CFG" "$TS_CFG" "$BODY" "$RENDERED"' EXIT
 printf 'header = "x-api-key: %s"\n' "$dokploy_key" >"$CURL_CFG"
 unset dokploy_key
+
+# The variables that config.yaml refers to, one "<NAME> required|optional" per line. They are read into an array
+# before the loop: `op` may read the stdin of a loop that is fed through it.
+sync_image=$(awk '/ghcr.io\/alxwlw\/wf-sync/ { print $2; exit }' "$COMPOSE_FILE")
+listing=$(docker run --rm -i --network none "$sync_image" env -c /dev/stdin <"$CONFIG_FILE") ||
+	die "cannot list the names of $CONFIG_FILE: it is not valid YAML, or the image is older than the env command"
+refs=()
+[ -z "$listing" ] || mapfile -t refs <<<"$listing"
+
+sync_names=()
+declare -A sync_values=()
+missing=()
+for ref in "${refs[@]}"; do
+	name=${ref% *}
+	case $name in
+	# The compose sets it itself.
+	TZ) continue ;;
+	WF_SECRET_KEY | WF_AUTH_PASSWORD_HASH | WF_CORS_ALLOW_ORIGINS | TS_AUTHKEY | DOKPLOY_API_KEY)
+		die "config.yaml refers to $name, which is the rollout's own: the sync has no use for it"
+		;;
+	esac
+	why=""
+	if [ "$name" = WF_PASSWORD ]; then
+		value=$wf_password
+	elif value=$(op read "$OP_ITEM/$name" 2>/dev/null); then
+		[ -n "$value" ] || why=empty
+	else
+		why='not readable'
+	fi
+	if [ -z "$why" ]; then
+		sync_names+=("$name")
+		sync_values[$name]=$value
+	elif [ "${ref##* }" = required ]; then
+		missing+=("$name ($why)")
+	else
+		echo "  $name: no value, the default of config.yaml applies"
+	fi
+done
+unset value
+if [ ${#missing[@]} -gt 0 ]; then
+	list=$(printf ', %s' "${missing[@]}")
+	die "config.yaml refers to variables without a value in $OP_ITEM: ${list:2}"
+fi
+
+# The compose that Dokploy gets: a `NAME: ${NAME:?}` line per name, indented as the marker is.
+awk -v names="${sync_names[*]}" '
+/^[[:space:]]*# @config-env$/ {
+	markers++
+	indent = $0
+	sub(/#.*/, "", indent)
+	n = split(names, list, " ")
+	for (i = 1; i <= n; i++) print indent list[i] ": ${" list[i] ":?}"
+	next
+}
+{ print }
+END { exit markers != 1 }
+' "$COMPOSE_FILE" >"$RENDERED" || die "$COMPOSE_FILE needs exactly one '# @config-env' line"
 
 # Exchanges the OAuth client secret for an API token in $TS_CFG (mode 600, removed on exit). The secret goes to
 # curl on stdin, never in argv. Its middle part is the client ID (tskey-client-<id>-<secret>).
@@ -187,7 +237,6 @@ add_env() {
 
 # A new salt on every run, so WF_AUTH_PASSWORD_HASH is `changed` every time and a rollout also recreates the
 # wealthfolio container: seconds, and the sessions survive.
-sync_image=$(awk '/ghcr.io\/alxwlw\/wf-sync/ { print $2; exit }' "$COMPOSE_FILE")
 password_hash=$(printf '%s' "$wf_password" | docker run --rm -i --entrypoint bun "$sync_image" \
 	-e 'console.log(await Bun.password.hash(await Bun.stdin.text(), { algorithm: "argon2id" }))' 2>/dev/null)
 [[ $password_hash == \$argon2id\$* ]] || die 'hashing the password failed'
@@ -196,11 +245,11 @@ add_env WF_SECRET_KEY "$wf_secret_key"
 add_env WF_AUTH_PASSWORD_HASH "$password_hash"
 add_env WF_CORS_ALLOW_ORIGINS "$origin"
 add_env TZ "$TIME_ZONE"
-for name in "${CONNECTOR_VARS[@]}"; do
-	value=$(op read "$OP_ITEM/$name" 2>/dev/null) || value=""
-	[ -z "$value" ] || add_env "$name" "$value"
+for name in "${sync_names[@]}"; do
+	# WF_PASSWORD has its line already.
+	[ "$name" = WF_PASSWORD ] || add_env "$name" "${sync_values[$name]}"
 done
-unset wf_password wf_secret_key password_hash value
+unset wf_password wf_secret_key password_hash sync_values
 # The sidecar's key: the stored one while the node exists (the sidecar ignores it then), a new one while it doesn't.
 ts_authkey=$(stored_value TS_AUTHKEY)
 if [ -n "$node" ] && [[ $ts_authkey =~ ^tskey-auth- ]]; then
@@ -223,8 +272,8 @@ unset ts_authkey stored_env
 mount_id=$(jq -r '[(.mounts // [])[] | select(.type == "file" and .filePath == "config.yaml") | .mountId] | first // empty' <<<"$current")
 
 if [ "$MODE" = check ]; then
-	echo 'Compose: stored in Dokploy (-) vs this directory (+)'
-	diff -u --label dokploy --label "$COMPOSE_FILE" <(jq -j '.composeFile // ""' <<<"$current") "$COMPOSE_FILE" || true
+	echo 'Compose: stored in Dokploy (-) vs the copy to upload (+)'
+	diff -u --label dokploy --label "$COMPOSE_FILE" <(jq -j '.composeFile // ""' <<<"$current") "$RENDERED" || true
 	echo
 	echo 'config.yaml: stored in Dokploy (-) vs the config file (+)'
 	diff -u --label dokploy --label "$CONFIG_FILE" \
@@ -237,7 +286,7 @@ fi
 unset current
 
 echo 'Dokploy: writing compose, env and config.yaml'
-jq -Rs --arg id "$compose_id" '{composeId: $id, composeFile: ., sourceType: "raw", composeType: "docker-compose"}' "$COMPOSE_FILE" |
+jq -Rs --arg id "$compose_id" '{composeId: $id, composeFile: ., sourceType: "raw", composeType: "docker-compose"}' "$RENDERED" |
 	post compose.update >/dev/null
 printf '%s' "$env_block" | jq -Rs --arg id "$compose_id" '{composeId: $id, env: .}' | post compose.saveEnvironment >/dev/null
 stored=$(get "compose.one?composeId=$compose_id")

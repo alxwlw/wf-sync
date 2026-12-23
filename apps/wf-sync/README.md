@@ -58,16 +58,20 @@ branch and `dirty` before the diff), so run it from an up-to-date `main`.
    its backups can be opened.** The host also needs read access to the secret of a Tailscale OAuth client,
    which the rollout mints the sidecar's single-use key with: `TS_KEY_REF` names its 1Password reference
    (the default is in `deploy/dokploy-rollout.sh`).
-2. Write `~/.config/wf-sync/config.yaml` from `config.example.yaml`. It holds no secrets, only `${NAME}`.
+2. Write `~/.config/wf-sync/config.yaml` from `config.example.yaml`. It holds no secrets, only `${NAME}`. Keep the
+   connectors you use, and add a field to the 1Password item for each `${NAME}` left, named as the variable.
 3. From `apps/wf-sync/deploy`, run `dokploy-rollout.sh --check`: it reads only and prints the compose and
    `config.yaml` diffs and each env name as new, changed, same or removed. Then `dokploy-rollout.sh --apply`
    finds or creates the app, replaces its env and config, deploys, waits for the node and for a finished sync pass. Run
    it again after any change to the item or the config. The Wealthfolio session belongs to the host name:
    log in again on the new address.
 
-To switch a connector on, add its variables to the 1Password item (one field per variable, named as in
-`docker-compose.dokploy.yml`), add the connector to `config.yaml`, and run the rollout. A `${NAME}` that
-isn't set stops the whole config from loading, not only that connector.
+To switch a connector on, add its entry to `config.yaml`, add a field to the 1Password item for each
+`${NAME}` of the entry, named as the variable, and run the rollout: nothing in the repository changes. The
+image lists the names that `config.yaml` refers to (`wf-sync env`), and the rollout writes them into the
+compose it deploys. `--check` refuses and names every `${NAME}` without a value; a `${NAME:-default}` without
+one keeps its default. A `${NAME}` that isn't set stops the whole config from loading, not only that
+connector.
 
 ## Without Docker
 
@@ -78,6 +82,7 @@ bun src/cli.ts check
 bun src/cli.ts run                # one pass; exit code 2 if a connector failed
 bun src/cli.ts daemon             # a pass every interval_minutes
 bun src/cli.ts dry-run            # what would be written, nothing goes to Wealthfolio
+bun src/cli.ts env                # the variables config.yaml refers to, one per line
 bun src/cli.ts report Infra       # a top-level category per subcategory and month, as charged
 ```
 
@@ -282,11 +287,12 @@ process. Every connector that calls an API runs against a mocked one (exchanges,
 mempool.space, Monobank). The engine runs on a Wealthfolio kept in memory, the REST client on a fake server, and one shared
 set of tests holds the two to the same behaviour. The price rules run on a table (`tests/table-prices.ts`),
 the network source of prices on fake answers. The engine was also checked against a locally built
-Wealthfolio server.
+Wealthfolio server. `tests/rollout.test.ts` runs the real `deploy/dokploy-rollout.sh` with `op`, `docker`, `curl`
+and `tailscale` faked on `PATH`; it needs `jq` and bash 4.4 or newer.
 
 ```text
 src/
-  cli.ts            the commands (run / daemon / dry-run / check / report) and `main`
+  cli.ts            the commands (run / daemon / dry-run / check / env / report) and `main`
   world.ts          the network, the clock, pauses and exchanges, as one interface
   world-real.ts     the real one; a test passes its own
   engine.ts         one sync pass
