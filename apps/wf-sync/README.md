@@ -287,7 +287,7 @@ Wealthfolio server.
 
 ```text
 src/
-  cli.ts            the commands (run / daemon / dry-run / check / report) and `main`
+  cli.ts            the commands (run / daemon / dry-run / check / env / report) and `main`
   world.ts          the network, the clock, pauses and exchanges, as one interface
   world-real.ts     the real one; a test passes its own
   engine.ts         one sync pass
