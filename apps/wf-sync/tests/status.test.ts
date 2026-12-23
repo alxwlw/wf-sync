@@ -217,7 +217,7 @@ describe('status', () => {
 		expect(await status(pass(), { args })).toEqual(FINE);
 	});
 
-	test('a pass that began before --since is waited for', async () => {
+	test('a pass that began before --since is answered with 3', async () => {
 		expect(await status(pass(), { args: ['--since', at(1)] })).toEqual({
 			code: 3,
 			out: [`No finished pass yet that began at ${at(1)} or later`],

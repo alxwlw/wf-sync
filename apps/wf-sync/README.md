@@ -91,7 +91,7 @@ bun src/cli.ts run                # one pass; exit code 2 if a connector failed
 bun src/cli.ts daemon             # a pass every interval_minutes
 bun src/cli.ts dry-run            # what would be written, nothing goes to Wealthfolio
 bun src/cli.ts env                # the variables config.yaml refers to, one per line
-bun src/cli.ts status             # how the daemon's last pass went; --since <time> waits for a newer one
+bun src/cli.ts status             # how the daemon's last pass went; --since <time> ignores an older one
 bun src/cli.ts report Infra       # a top-level category per subcategory and month, as charged
 ```
 

@@ -9,8 +9,8 @@
  *   wf-sync env      [--config config.yaml]   the variables the config refers to, one per line
  *   wf-sync status   [--config config.yaml]   how the daemon's last pass went: exit code 0 if it was
  *                    [--since time]           fine, 2 if a connector failed, 3 if no pass has finished
- *                                             yet, 1 for anything else; --since waits for a pass that
- *                                             began at that time or later
+ *                                             yet, 1 for anything else; with --since only a pass that
+ *                                             began at that time or later counts
  *   wf-sync report <category>                 what a top-level category cost, per subcategory and month
  */
 
