@@ -254,6 +254,20 @@ describe('yes or no', () => {
 			expect(refused).toThrow(`${name} must be true or false`);
 		});
 
+		// The variables are in place: a `${…}` that is left is not an answer.
+		test.each([
+			["'${A:-${B}}'", {}],
+			["'${A}'", { A: '${X}' }],
+		])('%s with %j leaves a reference and is refused', (value, env) => {
+			const refused = () => parsed(value, env);
+			expect(refused).toThrow(ConfigError);
+			expect(refused).toThrow(`${name} must be true or false`);
+		});
+
+		test('checkConfig does not judge a nested default', () => {
+			expect(checkConfig(yaml("'${A:-${B}}'"))).toEqual([{ name: 'A', required: false }]);
+		});
+
 		test('checkConfig does not judge a reference', () => {
 			expect(checkConfig(yaml("'${ON}'"))).toEqual([{ name: 'ON', required: true }]);
 			// Twice: the answer does not depend on the call before it.
