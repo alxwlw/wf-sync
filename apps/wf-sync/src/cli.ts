@@ -93,6 +93,10 @@ async function runCommand(args: string[], world: World, host: Host): Promise<num
 	const config = await loadConfig(values.config, host.env);
 	// Before new State: status reads the daemon's record and nothing else.
 	if (command === 'status') return status();
+	// Before new State too: a daemon that dies on its state file must not leave an earlier daemon's pass
+	// standing. A record without a pass says nothing about that one.
+	const record: DaemonRecord = { version: 1, startedAt: world.now().toISOString() };
+	if (command === 'daemon') keep(record);
 	const state = new State(config.stateFile);
 	const wf = new WealthfolioClient(
 		config.wealthfolioUrl,
@@ -139,9 +143,6 @@ async function runCommand(args: string[], world: World, host: Host): Promise<num
 				stop = true;
 			});
 			log.info(`Daemon started, interval ${config.intervalMinutes} min`);
-			const record: DaemonRecord = { version: 1, startedAt: world.now().toISOString() };
-			// Without a pass: what an earlier daemon left behind says nothing about this one.
-			keep(record);
 			while (!stopped()) {
 				const started = world.now();
 				let outcome: Pick<PassRecord, 'ok' | 'failed' | 'error'>;

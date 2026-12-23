@@ -104,6 +104,26 @@ describe('the record of the daemon', () => {
 		expect(seen).toEqual({ version: 1, startedAt: at(0) });
 	});
 
+	test('a daemon that dies on its state file still forgets the pass of the one before', async () => {
+		let record: DaemonRecord | undefined;
+		const res = await daemon({
+			before: (dir) => {
+				writeRecord(recordFile(dir), {
+					version: 1,
+					startedAt: at(-600),
+					pass: { startedAt: at(-590), finishedAt: at(-580), ok: ['old'], failed: [] },
+				});
+				writeFileSync(join(dir, 'state.json'), '{broken');
+			},
+			inspect: (dir) => {
+				record = recordIn(dir);
+			},
+		});
+		expect(res.code).toBe(1);
+		expect(res.starts).toEqual([]);
+		expect(record).toEqual({ version: 1, startedAt: at(0) });
+	});
+
 	test('the record holds no sums', async () => {
 		let text = '';
 		await daemon({
