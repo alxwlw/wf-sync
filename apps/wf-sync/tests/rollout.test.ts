@@ -60,6 +60,10 @@ describe('dokploy-rollout.sh', () => {
 		expect(envLines(run, 'NEWEX_API_KEY')).toEqual(["NEWEX_API_KEY='test-newex-key'"]);
 		expect(envLines(run, 'NEWEX_SECRET')).toEqual(["NEWEX_SECRET='test-newex-secret'"]);
 		expect(envLines(run, 'WF_PASSWORD')).toHaveLength(1);
+		// Read once, as a required field: the step over the names takes that value.
+		expect(
+			run.calls.filter((call) => call === 'op read op://test/wf-sync/WF_PASSWORD'),
+		).toHaveLength(1);
 		expect(run.output.trimEnd()).toEndWith('rollout: Dokploy compose.deploy: HTTP 500 stop here');
 	});
 
@@ -79,6 +83,10 @@ describe('dokploy-rollout.sh', () => {
 			config: 'wealthfolio:\n  url: http://wealthfolio:8088\n',
 		});
 		expect(syncEnvironment(run)).toEqual({ TZ: '${TZ:-UTC}' });
+		expect(run.calls.filter((call) => call.startsWith('op '))).toEqual(
+			Object.keys(FIELDS).map((name) => `op read op://test/wf-sync/${name}`),
+		);
+		expect(run.output).not.toContain('no value');
 	});
 
 	test.each(['--check', '--apply'] as const)(
