@@ -52,6 +52,19 @@ describe('lastPassAnswer', () => {
 		});
 	});
 
+	test('every failed connector has its own line', () => {
+		const two = [...failed, { id: 'bank', error: 'timed out' }];
+
+		expect(answer(record({ failed: two }))).toEqual({
+			code: 2,
+			lines: [
+				`Last pass finished ${FINISHED}: 1 connector(s) ok, 2 failed`,
+				'  kraken: HTTP 429',
+				'  bank: timed out',
+			],
+		});
+	});
+
 	test('an error of several lines takes one', () => {
 		const got = answer(record({ failed: [{ id: 'kraken', error: 'a\n  b' }] }));
 		expect(got.lines[1]).toBe('  kraken: a b');
@@ -62,6 +75,16 @@ describe('lastPassAnswer', () => {
 			code: 1,
 			lines: [`Last pass finished ${FINISHED}: broke off: HTTP 401`],
 		});
+	});
+
+	test('the error of a broken off pass takes one line', () => {
+		expect(answer(record({ error: 'a\n  b', ok: [] })).lines).toEqual([
+			`Last pass finished ${FINISHED}: broke off: a b`,
+		]);
+	});
+
+	test('a pass that broke off with an empty message is still broken off', () => {
+		expect(answer(record({ error: '', ok: [] })).code).toBe(1);
 	});
 
 	test('a pass that broke off wins over a failed connector', () => {
@@ -107,6 +130,15 @@ describe('lastPassAnswer', () => {
 
 	test('a pass that began at since counts', () => {
 		expect(answer(record(), undefined, new Date(T)).code).toBe(0);
+	});
+
+	test('since is compared with the start of the pass, not of the daemon', () => {
+		const later = record({
+			startedAt: minutes(T, 10).toISOString(),
+			finishedAt: minutes(T, 17).toISOString(),
+		});
+
+		expect(answer(later, minutes(T, 18), minutes(T, 5)).code).toBe(0);
 	});
 
 	test('a pass that began before since does not', () => {
