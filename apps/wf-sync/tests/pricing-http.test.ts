@@ -147,9 +147,12 @@ describe('prices from the network', () => {
 		expect(takeWarnings()).toEqual(['Public tickers from binance unavailable: down']);
 	});
 
-	test('an exchange ccxt does not know has no prices', async () => {
+	test('an exchange ccxt does not know has no prices, and is named in the log', async () => {
 		const got = market({ tickers: { nope: undefined } });
 		expect(await got.prices.tickers('nope')).toEqual(new Map());
+		expect(takeWarnings()).toEqual([
+			"ccxt has no exchange 'nope': no prices from it (see pricing.exchanges)",
+		]);
 	});
 
 	test('nothing is remembered between calls', async () => {

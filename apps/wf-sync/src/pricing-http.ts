@@ -39,7 +39,12 @@ export class MarketPrices implements PriceSource {
 	async tickers(exchange: string): Promise<Map<string, number>> {
 		const out = new Map<string, number>();
 		const ex = this.world.exchange(exchange);
-		if (!ex) return out;
+		if (!ex) {
+			this.log.warn(
+				`ccxt has no exchange '${exchange}': no prices from it (see pricing.exchanges)`,
+			);
+			return out;
+		}
 		try {
 			const all: Record<string, Ticker | null | undefined> = await ex.fetchTickers();
 			for (const [pair, t] of Object.entries(all)) {

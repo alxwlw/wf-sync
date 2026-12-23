@@ -14,6 +14,12 @@ export class HttpError extends Error {
 	}
 }
 
+/**
+ * The longest `Retry-After` that is waited out: a server that names a day would stop the daemon for
+ * a day. A longer one gets the answer back, and the next pass asks again.
+ */
+const MAX_RETRY_AFTER_S = 120;
+
 export interface RequestOptions {
 	method?: string;
 	headers?: Record<string, string>;
@@ -43,7 +49,9 @@ export async function request(
 			const retryable = res.status >= 500 || (res.status === 429 && retryOn429);
 			if (retryable && attempt < retries) {
 				const ra = Number(res.headers.get('retry-after'));
-				await world.sleep(Number.isFinite(ra) && ra > 0 ? ra * 1000 : 1000 * 2 ** attempt);
+				const named = Number.isFinite(ra) && ra > 0;
+				if (named && ra > MAX_RETRY_AFTER_S) return res;
+				await world.sleep(named ? ra * 1000 : 1000 * 2 ** attempt);
 				continue;
 			}
 			return res;
