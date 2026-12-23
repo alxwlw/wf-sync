@@ -254,7 +254,11 @@ connectors:
   - id: my-bank
     type: ./my-bank.ts # or ./my-bank.ts#NamedExport
     token: ${MY_BANK_TOKEN} # this.opt('token')
+    savings: ${SAVINGS:-true} # this.flag('savings', true)
 ```
+
+Read options with `this.opt('x')` (a required string), `this.flag('x', true)` (yes or no: `true` or `false`,
+also from a variable, anything else is an error) and `this.optional('x', fallback)` (anything else).
 
 `import … from 'wf-sync'` works from any folder: wf-sync registers the module before loading plugins. It
 exports `Connector`, `HoldingsSnapshot` and decimal helpers (`add`, `fromUnits`, …). A connector reaches the

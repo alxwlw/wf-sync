@@ -4,7 +4,7 @@ import { dirname, isAbsolute, resolve } from 'node:path';
 
 import { parse } from 'yaml';
 
-import { arr, num, obj, str } from './json.ts';
+import { arr, bool, num, obj, str } from './json.ts';
 
 export class ConfigError extends Error {}
 
@@ -54,7 +54,8 @@ export function expandEnv(
 ): unknown {
 	return mapStrings(value, (text) =>
 		text.replace(ENV_RE, (_m, name: string, def?: string) => {
-			const v = env[name];
+			// An environment is an object: `${constructor}` must not reach what every object has.
+			const v = Object.hasOwn(env, name) ? env[name] : undefined;
 			if (v !== undefined) return v;
 			if (def !== undefined) return def;
 			throw new ConfigError(`Environment variable ${name} is not set`);
@@ -97,6 +98,19 @@ export function checkConfig(text: string): EnvReference[] {
 	return envReferences(text);
 }
 
+/**
+ * A yes-or-no setting. A value that still holds a `${…}` is not judged: `checkConfig` reads the
+ * config with its references in place.
+ */
+function setting(value: unknown, where: string, fallback: boolean): boolean {
+	if (value === undefined || value === null || value === '') return fallback;
+	// Not `ENV_RE.test`: with the `g` flag it starts where the call before it stopped.
+	if (typeof value === 'string' && value.search(ENV_RE) !== -1) return fallback;
+	const answer = bool(value);
+	if (answer === undefined) throw new ConfigError(`${where} must be true or false`);
+	return answer;
+}
+
 /** The rules of a config, over its YAML with the variables already in place. */
 function configFrom(value: unknown, baseDir: string): Config {
 	const raw = obj(value);
@@ -116,7 +130,7 @@ function configFrom(value: unknown, baseDir: string): Config {
 			id,
 			type,
 			name: str(c.name) || undefined,
-			enabled: c.enabled !== false,
+			enabled: setting(c.enabled, `connectors[${i}].enabled`, true),
 			options: Object.fromEntries(Object.entries(c).filter(([k]) => !RESERVED.has(k))),
 		};
 	});
@@ -135,7 +149,7 @@ function configFrom(value: unknown, baseDir: string): Config {
 		intervalMinutes: num(raw.interval_minutes) ?? 60,
 		stateFile: abs(str(raw.state_file) ?? 'state.json'),
 		minValueUsd: num(raw.min_value_usd) ?? 1,
-		stablecoinsAsCash: raw.stablecoins_as_cash !== false,
+		stablecoinsAsCash: setting(raw.stablecoins_as_cash, 'stablecoins_as_cash', true),
 		pluginsDir: pluginsDir ? abs(pluginsDir) : undefined,
 		pricing: {
 			manualSymbols: arr(pricing.manual_symbols)

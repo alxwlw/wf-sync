@@ -5,6 +5,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
 	checkConfig,
+	type Config,
 	ConfigError,
 	envReferences,
 	expandEnv,
@@ -195,5 +196,84 @@ connectors:
 		expect(() =>
 			parseConfig(`wealthfolio: {url: x}\nconnectors: [{type: okx}, {type: okx}]`, '/', {}),
 		).toThrow(/Duplicate/);
+	});
+});
+
+describe('yes or no', () => {
+	const URL = "wealthfolio: { url: 'http://w.invalid' }";
+
+	// The switched connector is the second one: the message has to name its place.
+	const settings = [
+		{
+			name: 'connectors[1].enabled',
+			yaml: (value?: string) =>
+				`${URL}\nconnectors: [{ id: a, type: manual }, { id: b, type: manual${
+					value === undefined ? '' : `, enabled: ${value}`
+				} }]`,
+			read: (config: Config) => config.connectors[1]!.enabled,
+		},
+		{
+			name: 'stablecoins_as_cash',
+			yaml: (value?: string) =>
+				value === undefined ? URL : `${URL}\nstablecoins_as_cash: ${value}`,
+			read: (config: Config) => config.stablecoinsAsCash,
+		},
+	];
+
+	describe.each(settings)('$name', ({ name, yaml, read }) => {
+		const parsed = (value?: string, env: Record<string, string> = {}) =>
+			read(parseConfig(yaml(value), '/', env));
+
+		test.each([
+			['false', {}],
+			["'${V}'", { V: 'false' }],
+			["'${V}'", { V: 'False' }],
+			["'${V}'", { V: ' false ' }],
+		])('%s with %j is off', (value, env) => {
+			expect(parsed(value, env)).toBe(false);
+		});
+
+		test.each([
+			['true', {}],
+			["'${V}'", { V: 'true' }],
+			[undefined, {}],
+			["''", {}],
+			['null', {}],
+			["'${V:-}'", {}],
+		])('%s with %j is on', (value, env) => {
+			expect(parsed(value, env)).toBe(true);
+		});
+
+		test.each([
+			['no', {}],
+			['0', {}],
+			["'${V}'", { V: 'off' }],
+		])('%s with %j is refused', (value, env) => {
+			const refused = () => parsed(value, env);
+			expect(refused).toThrow(ConfigError);
+			expect(refused).toThrow(`${name} must be true or false`);
+		});
+
+		test('checkConfig does not judge a reference', () => {
+			expect(checkConfig(yaml("'${ON}'"))).toEqual([{ name: 'ON', required: true }]);
+			// Twice: the answer does not depend on the call before it.
+			expect(checkConfig(yaml("'${ON}'"))).toEqual([{ name: 'ON', required: true }]);
+		});
+
+		test('checkConfig refuses a written word that is neither', () => {
+			expect(() => checkConfig(yaml('no'))).toThrow(`${name} must be true or false`);
+		});
+	});
+});
+
+describe('a variable named like a property of every object', () => {
+	test.each(['constructor', 'toString'])('${%s} is not set', (name) => {
+		const expand = () => expandEnv(`\${${name}}`, {});
+		expect(expand).toThrow(ConfigError);
+		expect(expand).toThrow(`Environment variable ${name} is not set`);
+	});
+
+	test('a default takes its place', () => {
+		expect(expandEnv('${constructor:-x}', {})).toBe('x');
 	});
 });

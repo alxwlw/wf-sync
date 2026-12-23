@@ -26,12 +26,13 @@
  *     - id: mybank
  *       type: ./my-bank.ts        # path relative to plugins_dir; optional "#ExportName"
  *       token: ${MY_BANK_TOKEN}   # → this.opt("token")
+ *       savings: ${SAVINGS:-true} # → this.flag("savings", true), yes or no
  */
 
 import { isAbsolute, resolve } from 'node:path';
 
 import { request, requestJson, type RequestOptions } from '../http.ts';
-import { path, str } from '../json.ts';
+import { bool, path, str } from '../json.ts';
 import type { Logger } from '../log.ts';
 import type { AccountData, SpendingRule } from '../models.ts';
 import type { World } from '../world.ts';
@@ -74,6 +75,16 @@ export abstract class Connector {
 		const v = str(this.options[key]);
 		if (!v) throw new Error(`[${this.id}] missing required option '${key}'`);
 		return v;
+	}
+
+	/** Yes-or-no option. A value from `${NAME}` is a string, and the string 'false' is truthy. */
+	flag(key: string, fallback: boolean): boolean {
+		const v = this.options[key];
+		if (v === undefined || v === null || v === '') return fallback;
+		const answer = bool(v);
+		// Without the value: it may have come from a secret.
+		if (answer === undefined) throw new Error(`[${this.id}] option '${key}' must be true or false`);
+		return answer;
 	}
 
 	optional<T = unknown>(key: string, fallback: T): T {

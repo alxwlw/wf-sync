@@ -76,7 +76,7 @@ export class ExchangeConnector extends Connector {
 		const ex = this.client();
 		const id = this.exchangeId;
 		const wallets = this.optional<(string | null)[]>('wallets', DEFAULT_WALLETS[id] ?? [null]);
-		const earn = this.optional<boolean>('earn', true);
+		const earn = this.flag('earn', true);
 
 		const totals = new Map<string, bigint>();
 		const put = (code: string, amount: unknown) => {
