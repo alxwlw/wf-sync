@@ -20,7 +20,7 @@ const DAY_MS = 24 * HOUR_MS;
 /** A new MARKET asset gets this long to receive its first market quote. */
 export const FIRST_QUOTE_WAIT_MS = 6 * HOUR_MS;
 /** A market quote older than this is reported. The asset stays with Wealthfolio: a provider outage is not a reason to switch. */
-export const STALE_QUOTE_MS = 4 * DAY_MS;
+const STALE_QUOTE_MS = 4 * DAY_MS;
 
 /** USD prices as the outside world gives them. Neither call fails: what could not be read is logged and left out. */
 export interface PriceSource {

@@ -148,7 +148,7 @@ const BUILTIN: Record<string, () => Promise<ConnectorClass>> = {
 	manual: async () => (await import('./manual.ts')).ManualConnector,
 };
 
-export const builtinTypes = () => Object.keys(BUILTIN);
+const builtinTypes = () => Object.keys(BUILTIN);
 
 let sdkRegistered = false;
 

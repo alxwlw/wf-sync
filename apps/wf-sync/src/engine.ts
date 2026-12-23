@@ -459,9 +459,6 @@ export class SyncEngine {
 	}
 }
 
-export const isoDate = (d: Date) =>
-	`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
 const fmtCash = (cash: Record<string, Dec>) =>
 	Object.entries(cash)
 		.map(([c, v]) => `${v} ${c}`)

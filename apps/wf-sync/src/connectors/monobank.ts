@@ -36,7 +36,7 @@ const PAGE_LIMIT = 500;
 const TRANSFER_MCC = 4829;
 const PAIR_WINDOW_S = 60; // the two legs of a move between own cards land a second apart at most
 
-export const CURRENCIES: Record<number, string> = {
+const CURRENCIES: Record<number, string> = {
 	980: 'UAH',
 	840: 'USD',
 	978: 'EUR',
@@ -62,7 +62,7 @@ export interface MonoAccount {
 	iban?: string;
 }
 
-export interface MonoJar {
+interface MonoJar {
 	id: string;
 	title: string;
 	currencyCode: number;
@@ -289,7 +289,7 @@ function pairOwnTransfers(statements: MonoStatementItem[][]): Map<string, string
 	return groups;
 }
 
-export function matchesAccount(a: MonoAccount, filter: string): boolean {
+function matchesAccount(a: MonoAccount, filter: string): boolean {
 	const f = filter.replace(/\s/g, '');
 	return (
 		a.id === f ||

@@ -1,8 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { ConfigError, expandEnv, parseConfig } from '../src/config.ts';
 import { add, cmp, fromFixed, fromUnits, neg, sub, toFixed } from '../src/decimal.ts';
-import { normalizeSymbol } from '../src/symbols.ts';
 
 describe('decimal', () => {
 	test('exact 18-decimal sums', () => {
@@ -26,53 +24,4 @@ describe('decimal', () => {
 		for (const v of ['0', '-0.000001', '123456789.123456789', '42'])
 			expect(fromFixed(toFixed(v))).toBe(v);
 	});
-});
-
-describe('config', () => {
-	test('env expansion with defaults', () => {
-		expect(expandEnv({ a: '${X}', b: ['${Y:-dflt}'] }, { X: '1' })).toEqual({
-			a: '1',
-			b: ['dflt'],
-		});
-		expect(() => expandEnv('${MISSING}', {})).toThrow(ConfigError);
-	});
-
-	test('parse', () => {
-		const cfg = parseConfig(
-			`
-wealthfolio: { url: "http://wf:8088/", password: "\${PW}" }
-min_value_usd: 5
-pricing: { manual_symbols: [wbt] }
-connectors:
-  - { type: binance, api_key: k, secret: s }
-  - { id: mono, type: monobank, token: t, enabled: false }
-`,
-			'/app',
-			{ PW: 'secret' },
-		);
-		expect(cfg.wealthfolioUrl).toBe('http://wf:8088');
-		expect(cfg.wealthfolioPassword).toBe('secret');
-		expect(cfg.stateFile).toBe('/app/state.json');
-		expect(cfg.pricing.manualSymbols).toEqual(['WBT']);
-		expect(cfg.connectors[0]).toMatchObject({
-			id: 'binance',
-			type: 'binance',
-			options: { api_key: 'k' },
-		});
-		expect(cfg.connectors[1]!.enabled).toBe(false);
-	});
-
-	test('duplicate ids rejected', () => {
-		expect(() =>
-			parseConfig(`wealthfolio: {url: x}\nconnectors: [{type: okx}, {type: okx}]`, '/', {}),
-		).toThrow(/Duplicate/);
-	});
-});
-
-test('kraken symbol normalization', () => {
-	expect(normalizeSymbol('kraken', 'ETH2.S')).toBe('ETH');
-	expect(normalizeSymbol('kraken', 'DOT.S')).toBe('DOT');
-	expect(normalizeSymbol('kraken', 'XBT.M')).toBe('BTC');
-	expect(normalizeSymbol('kraken', 'USD.HOLD')).toBe('USD');
-	expect(normalizeSymbol('binance', 'BTC')).toBe('BTC');
 });

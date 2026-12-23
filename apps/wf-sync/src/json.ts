@@ -5,7 +5,7 @@
 
 export type JsonObject = Record<string, unknown>;
 
-export const isObject = (v: unknown): v is JsonObject =>
+const isObject = (v: unknown): v is JsonObject =>
 	typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** `v` as an object, or `{}`. */

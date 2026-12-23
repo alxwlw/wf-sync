@@ -3,7 +3,14 @@ import { join } from 'node:path';
 
 import { describe, expect, test } from 'bun:test';
 
-import { checkConfig, envReferences, loadConfig } from '../src/config.ts';
+import {
+	checkConfig,
+	ConfigError,
+	envReferences,
+	expandEnv,
+	loadConfig,
+	parseConfig,
+} from '../src/config.ts';
 
 const EXAMPLE_CONFIG = join(import.meta.dir, '..', 'config.example.yaml');
 const EXAMPLE_ENV = join(import.meta.dir, '..', '.env.example');
@@ -147,5 +154,46 @@ describe('checkConfig', () => {
 	test('config.example.yaml passes', () => {
 		const text = readFileSync(EXAMPLE_CONFIG, 'utf8');
 		expect(checkConfig(text)).toEqual(envReferences(text));
+	});
+});
+
+describe('config', () => {
+	test('env expansion with defaults', () => {
+		expect(expandEnv({ a: '${X}', b: ['${Y:-dflt}'] }, { X: '1' })).toEqual({
+			a: '1',
+			b: ['dflt'],
+		});
+		expect(() => expandEnv('${MISSING}', {})).toThrow(ConfigError);
+	});
+
+	test('parse', () => {
+		const cfg = parseConfig(
+			`
+wealthfolio: { url: "http://wf:8088/", password: "\${PW}" }
+min_value_usd: 5
+pricing: { manual_symbols: [wbt] }
+connectors:
+  - { type: binance, api_key: k, secret: s }
+  - { id: mono, type: monobank, token: t, enabled: false }
+`,
+			'/app',
+			{ PW: 'secret' },
+		);
+		expect(cfg.wealthfolioUrl).toBe('http://wf:8088');
+		expect(cfg.wealthfolioPassword).toBe('secret');
+		expect(cfg.stateFile).toBe('/app/state.json');
+		expect(cfg.pricing.manualSymbols).toEqual(['WBT']);
+		expect(cfg.connectors[0]).toMatchObject({
+			id: 'binance',
+			type: 'binance',
+			options: { api_key: 'k' },
+		});
+		expect(cfg.connectors[1]!.enabled).toBe(false);
+	});
+
+	test('duplicate ids rejected', () => {
+		expect(() =>
+			parseConfig(`wealthfolio: {url: x}\nconnectors: [{type: okx}, {type: okx}]`, '/', {}),
+		).toThrow(/Duplicate/);
 	});
 });

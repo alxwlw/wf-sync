@@ -51,7 +51,6 @@ interface WfAsset {
 export interface NewWfActivity {
 	accountId: string;
 	activityType: string;
-	subtype?: string;
 	activityDate: string;
 	amount: string;
 	currency: string;
