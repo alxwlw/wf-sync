@@ -1,5 +1,6 @@
-# Wealthfolio + wf-sync as a Dokploy compose app (source type raw). dokploy-rollout.sh uploads this
-# file, the env and config.yaml; Dokploy keeps config.yaml in ../files/, next to this file's code/.
+# Wealthfolio + wf-sync as a Dokploy compose app (source type raw). dokploy-rollout.sh uploads a copy of
+# this file with the variable names of wf-sync written in, the env and config.yaml; Dokploy keeps config.yaml
+# in ../files/, next to the copy's code/.
 #
 # The UI is reachable only from the tailnet, through the `tailscale` service below. It is a tailnet node of its own
 # (wealthfolio.<tailnet>.ts.net, tag:apps): its serve terminates HTTPS on 443 and proxies to wealthfolio:8088 by

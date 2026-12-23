@@ -2,6 +2,7 @@
  * Runs deploy/dokploy-rollout.sh with `op`, `docker`, `curl` and `tailscale` faked on PATH. A fake answers
  * the calls the rollout is expected to make, fails on any other and never starts the real program. This file
  * is also the fakes themselves: each wrapper on PATH runs it with the directory of the case and its name.
+ * `jq` is not faked: its wrapper logs the arguments and runs the real one, so that a secret passed to it shows.
  */
 
 import {
@@ -37,7 +38,7 @@ export interface RolloutRun {
 	code: number;
 	/** stdout and stderr together. */
 	output: string;
-	/** Every call of a fake: the program and its arguments, a line per call. */
+	/** Every call of a fake and of `jq`: the program and its arguments, a line per call. */
 	calls: string[];
 	/** What Dokploy holds after the run. */
 	stored: Dokploy;
@@ -63,9 +64,11 @@ const PROGRAMS = ['op', 'docker', 'curl', 'tailscale'];
 const APP = join(import.meta.dir, '..');
 const OP_ITEM = 'op://test/wf-sync';
 const DOKPLOY_URL = 'http://dokploy.invalid';
-/** What the image before the `env` command printed for it. */
-const OLD_USAGE =
-	'Usage: wf-sync <run|daemon|dry-run|check|report <category>> [--config path] [--verbose]';
+/**
+ * What the image from before the `env` command answers to it: it loads the config before it looks at the
+ * command, so a config with `${WF_PASSWORD}` fails there.
+ */
+const OLD_IMAGE_ANSWER = 'Environment variable WF_PASSWORD is not set';
 
 export async function rollout(
 	mode: '--check' | '--apply',
@@ -88,6 +91,13 @@ export async function rollout(
 				{ mode: 0o755 },
 			);
 		}
+		const jq = Bun.which('jq');
+		if (!jq) throw new Error('jq is not on PATH');
+		writeFileSync(
+			join(bin, 'jq'),
+			`#!/usr/bin/env bash\nargs="$*"\nprintf 'jq %s\\n' "\${args//$'\\n'/ }" >>"${dir}/calls.log"\nexec "${jq}" "$@"\n`,
+			{ mode: 0o755 },
+		);
 		writeFileSync(join(dir, 'config.yaml'), options.config);
 		const world: World = {
 			fields: { ...FIELDS, ...options.fields },
@@ -107,8 +117,9 @@ export async function rollout(
 			WF_OP_ITEM: OP_ITEM,
 			DOKPLOY_URL,
 		};
-		const found = Bun.spawnSync(['bash', '-c', `command -v ${PROGRAMS.join(' ')}`], { env });
-		const expected = PROGRAMS.map((program) => join(bin, program)).join('\n');
+		const wrapped = [...PROGRAMS, 'jq'];
+		const found = Bun.spawnSync(['bash', '-c', `command -v ${wrapped.join(' ')}`], { env });
+		const expected = wrapped.map((program) => join(bin, program)).join('\n');
 		if (found.stdout.toString().trim() !== expected) {
 			throw new Error(`the fakes are not first on PATH: ${found.stdout.toString()}`);
 		}
@@ -154,7 +165,7 @@ async function docker(args: string[], world: World): Promise<void> {
 	const line = args.join(' ');
 	const image = String.raw`ghcr\.io/alxwlw/wf-sync:\S+`;
 	if (new RegExp(`^run --rm -i --network none ${image} env -c /dev/stdin$`).test(line)) {
-		if (world.oldImage) refuse(OLD_USAGE);
+		if (world.oldImage) refuse(OLD_IMAGE_ANSWER);
 		const cli = Bun.spawn(
 			[process.execPath, join(APP, 'src', 'cli.ts'), 'env', '-c', '/dev/stdin'],
 			{ stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' },

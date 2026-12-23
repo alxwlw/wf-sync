@@ -36,6 +36,7 @@ PROJECT=wf-sync
 APP=wealthfolio
 # TS_HOSTNAME of the compose's tailscale service.
 TS_NODE=wealthfolio
+
 die() {
 	echo "rollout: $*" >&2
 	exit 1
@@ -271,7 +272,7 @@ unset ts_authkey stored_env
 mount_id=$(jq -r '[(.mounts // [])[] | select(.type == "file" and .filePath == "config.yaml") | .mountId] | first // empty' <<<"$current")
 
 if [ "$MODE" = check ]; then
-	echo 'Compose: stored in Dokploy (-) vs this directory (+)'
+	echo 'Compose: stored in Dokploy (-) vs the copy to upload (+)'
 	diff -u --label dokploy --label "$COMPOSE_FILE" <(jq -j '.composeFile // ""' <<<"$current") "$RENDERED" || true
 	echo
 	echo 'config.yaml: stored in Dokploy (-) vs the config file (+)'

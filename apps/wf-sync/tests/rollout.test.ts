@@ -40,7 +40,8 @@ function called(run: RolloutRun, program: string): boolean {
 	return run.calls.some((call) => call.startsWith(`${program} `));
 }
 
-describe('dokploy-rollout.sh', () => {
+// Each case has a directory of its own.
+describe.concurrent('dokploy-rollout.sh', () => {
 	test('--check reports the compose, the env and config.yaml, and writes nothing', async () => {
 		const run = await rollout('--check', { config: BASE });
 		expect(run.code).toBe(0);
@@ -75,7 +76,7 @@ describe('dokploy-rollout.sh', () => {
 			stored: applied.stored,
 		});
 		expect(run.code).toBe(0);
-		expect(run.output).toContain('vs this directory (+)\n\nconfig.yaml: stored in Dokploy');
+		expect(run.output).toContain('vs the copy to upload (+)\n\nconfig.yaml: stored in Dokploy');
 	});
 
 	test('a config without references gives the sync no variables', async () => {
@@ -195,7 +196,11 @@ describe('dokploy-rollout.sh', () => {
 	});
 
 	test.each([
-		['an image without the env command', { config: NEWEX, oldImage: true }, 'Usage: wf-sync'],
+		[
+			'an image without the env command',
+			{ config: NEWEX, oldImage: true },
+			'Environment variable WF_PASSWORD is not set',
+		],
 		['a config that is not YAML', { config: 'connectors: [' }, 'flow sequence'],
 	])('%s is named', async (_case, options, stderr) => {
 		const run = await rollout('--apply', options);
