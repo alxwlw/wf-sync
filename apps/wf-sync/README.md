@@ -44,6 +44,9 @@ Follow the syncs with `docker compose logs -f wf-sync`. Ask how the last pass we
 | 3    | none has finished yet (with `--since <time>`: none that began at that time or later)                 |
 | 1    | anything else: it broke off, `interval_minutes` + 60 minutes went by without one, or `status` failed |
 
+The container turns `unhealthy` when `status` keeps answering 1 (a failed connector, code 2, does not
+count); Docker does not restart it for that, so look at `status` and the logs.
+
 Wealthfolio is on http://localhost:8088. Already running one? Drop the `wealthfolio` service and point
 `wealthfolio.url` in `config.yaml` at it. The desktop app has no HTTP API; the server build does.
 
