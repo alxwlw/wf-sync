@@ -97,7 +97,6 @@ export class State {
 	}
 
 	save(): void {
-		mkdirSync(dirname(this.path), { recursive: true });
 		if (this.v1) this.keepV1(this.v1);
 		writeAtomically(this.path, JSON.stringify(this.data, null, 2));
 	}
@@ -123,7 +122,9 @@ export class State {
 	}
 }
 
-function writeAtomically(path: string, content: string | Buffer): void {
+/** Creates the directory of the file; the file is readable by its owner only. */
+export function writeAtomically(path: string, content: string | Buffer): void {
+	mkdirSync(dirname(path), { recursive: true });
 	const tmp = `${path}.tmp-${process.pid}`;
 	writeFileSync(tmp, content, { mode: 0o600 });
 	renameSync(tmp, path);
