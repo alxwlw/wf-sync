@@ -77,6 +77,7 @@ describe('lastPassAnswer', () => {
 
 	test('240 minutes after the pass are in time', () => {
 		expect(answer(record(), minutes(FINISHED, 240)).code).toBe(0);
+		expect(answer(record(), minutes(FINISHED, 240, 1)).code).toBe(1);
 	});
 
 	test('a minute later the pass is overdue', () => {
@@ -135,16 +136,23 @@ describe('the record', () => {
 	});
 
 	test.each([
-		['missing', undefined],
-		['empty', ''],
-		['cut short', '{"version":1'],
-		['of another version', '{"version":2}'],
-		['not an object', 'null'],
-	])('a file that is %s is refused with its path', (name, content) => {
+		['missing', undefined, 'ENOENT'],
+		['empty', '', 'JSON'],
+		['cut short', '{"version":1', 'JSON'],
+		['of another version', '{"version":2}', 'not a version 1 record'],
+		['not an object', 'null', 'not a version 1 record'],
+	])('a file that is %s is refused with its path', (name, content, reason) => {
 		const path = join(dir, `${name}.json`);
 		if (content !== undefined) writeFileSync(path, content);
 
 		expect(() => readRecord(path)).toThrow(`Cannot read ${path}: `);
+		expect(() => readRecord(path)).toThrow(reason);
+	});
+
+	test('keeps what made a file unreadable as the cause', () => {
+		expect(() => readRecord(join(dir, 'absent.json'))).toThrow(
+			expect.objectContaining({ cause: expect.objectContaining({ code: 'ENOENT' }) }),
+		);
 	});
 
 	test('lies next to the state file', () => {
