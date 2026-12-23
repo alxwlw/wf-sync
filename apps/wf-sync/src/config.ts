@@ -83,7 +83,7 @@ export function envReferences(text: string): EnvReference[] {
 const RESERVED = new Set(['id', 'type', 'name', 'enabled']);
 
 export function parseConfig(text: string, baseDir: string, env = process.env): Config {
-	return configFrom(expandEnv(parse(text) ?? {}, env), baseDir);
+	return configFrom(expandEnv(parse(text), env), baseDir);
 }
 
 /**
@@ -93,7 +93,7 @@ export function parseConfig(text: string, baseDir: string, env = process.env): C
  * the ids `${A:-x}` and `${A:-y}` one.
  */
 export function checkConfig(text: string): EnvReference[] {
-	configFrom(parse(text) ?? {}, '.');
+	configFrom(parse(text), '.');
 	return envReferences(text);
 }
 
