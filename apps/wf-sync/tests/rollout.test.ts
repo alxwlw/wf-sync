@@ -3,10 +3,11 @@
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { parse } from 'yaml';
 
-import { FIELDS, type RolloutRun, rollout, STORED_ENV } from './rollout-fakes.ts';
+import { type Deploy, FIELDS, type RolloutRun, rollout, STORED_ENV } from './rollout-fakes.ts';
 
-// A run starts a process per faked call.
-setDefaultTimeout(30_000);
+// A run starts a process per faked call, and the cases share the CPU: on two cores one of them takes about as
+// long as the whole file. A case makes up to four runs.
+setDefaultTimeout(120_000);
 
 const BASE = `wealthfolio:
   url: http://wealthfolio:8088
@@ -38,6 +39,26 @@ function envLines(run: RolloutRun, name: string): string[] {
 
 function called(run: RolloutRun, program: string): boolean {
 	return run.calls.some((call) => call.startsWith(`${program} `));
+}
+
+/** The calls that start with `start`. */
+function callsOf(run: RolloutRun, start: string): string[] {
+	return run.calls.filter((call) => call.startsWith(start));
+}
+
+function pass(deploy: Deploy): Promise<RolloutRun> {
+	return rollout('--apply', { config: BASE, deploy });
+}
+
+/** The wait loop as the calls show it: its sleeps and what it asks the container after each. */
+function polls(run: RolloutRun): string[] {
+	return run.calls
+		.map((call) => {
+			if (call === 'sleep 5') return 'sleep';
+			if (call.startsWith('docker inspect -f {{.RestartCount}}')) return 'count';
+			return call.startsWith('docker exec ') ? 'status' : '';
+		})
+		.filter(Boolean);
 }
 
 // Each case has a directory of its own.
@@ -173,6 +194,12 @@ describe.concurrent('dokploy-rollout.sh', () => {
 
 	test('no secret is shown or passed as an argument', async () => {
 		const fields = { ...KEYS };
+		const finished = await rollout('--apply', {
+			config: NEWEX,
+			fields,
+			deploy: { passes: ['none', 'ok'] },
+		});
+		expect(finished.code).toBe(0);
 		const applied = await rollout('--apply', { config: NEWEX, fields });
 		const checked = await rollout('--check', { config: NEWEX, fields });
 		// The values of this run differ from what Dokploy holds: neither side may be shown.
@@ -189,7 +216,7 @@ describe.concurrent('dokploy-rollout.sh', () => {
 			'next-newex-secret',
 			'tskey-auth-stored',
 		];
-		for (const run of [applied, checked, changed]) {
+		for (const run of [finished, applied, checked, changed]) {
 			const seen = `${run.output}\n${run.calls.join('\n')}`;
 			for (const secret of secrets) expect(seen).not.toContain(secret);
 		}
@@ -198,19 +225,53 @@ describe.concurrent('dokploy-rollout.sh', () => {
 	test.each([
 		[
 			'an image without the env command',
+			'--apply',
 			{ config: NEWEX, oldImage: true },
 			'Environment variable WF_PASSWORD is not set',
 		],
-		['a config that is not YAML', { config: 'connectors: [' }, 'flow sequence'],
-	])('%s is named', async (_case, options, stderr) => {
-		const run = await rollout('--apply', options);
+		['a config that is not YAML', '--apply', { config: 'connectors: [' }, 'flow sequence'],
+		[
+			'a config without a url',
+			'--apply',
+			{ config: 'connectors: []\n' },
+			'wealthfolio.url is required',
+		],
+		[
+			'a config without a url, on --check,',
+			'--check',
+			{ config: 'connectors: []\n' },
+			'wealthfolio.url is required',
+		],
+	] as const)('%s is named', async (_case, mode, options, stderr) => {
+		const run = await rollout(mode, options);
 		expect(run.code).toBe(1);
 		expect(run.output).toContain(
-			'it is not valid YAML, or the image is older than the env command',
+			'the config is refused (see above), or the image is older than the env command',
 		);
 		expect(run.output.toLowerCase()).toContain(stderr.toLowerCase());
 		expect(called(run, 'curl')).toBe(false);
 	});
+
+	test.each(['--check', '--apply'] as const)(
+		'%s: an image without the status command is refused before Tailscale and Dokploy',
+		async (mode) => {
+			const run = await rollout(mode, { config: BASE, noHealthcheck: true });
+			expect(run.code).toBe(1);
+			expect(run.output).toContain('has no healthcheck: it is older than the status command');
+			expect(called(run, 'curl')).toBe(false);
+			expect(called(run, 'tailscale')).toBe(false);
+		},
+	);
+
+	test.each(['0', '08', 'half an hour'])(
+		'WF_PASS_WAIT_MINUTES=%s is refused before anything is read',
+		async (waitSetting) => {
+			const run = await rollout('--apply', { config: BASE, waitSetting });
+			expect(run.code).toBe(1);
+			expect(run.output).toContain('WF_PASS_WAIT_MINUTES must be a whole number of minutes');
+			expect(run.calls).toEqual([]);
+		},
+	);
 
 	test('a stored name the config no longer uses is reported as removed', async () => {
 		const run = await rollout('--check', {
@@ -231,5 +292,116 @@ describe.concurrent('dokploy-rollout.sh', () => {
 		expect(run.code).toBe(1);
 		expect(run.output).toContain("needs exactly one '# @config-env' line");
 		expect(run.stored).toEqual(UNTOUCHED);
+	});
+});
+
+describe.concurrent('the first pass', () => {
+	test('a recreated container is not restarted', async () => {
+		const run = await pass({ passes: ['ok'] });
+		expect(run.code).toBe(0);
+		expect(run.output).toContain('1 connector(s) ok\n');
+		expect(callsOf(run, 'docker restart')).toEqual([]);
+		expect(polls(run)).toEqual(['count', 'status']);
+		expect(run.output).toContain('wf-sync: waiting for the first pass, up to 30 minute(s)\n');
+		// The clock that says which config.yaml a container read is taken between the write and the deploy.
+		const at = (end: string) => run.calls.findIndex((call) => call.endsWith(end));
+		const written = run.calls.indexOf('date +%s');
+		expect(written).toBeGreaterThan(at('/api/mounts.create'));
+		expect(written).toBeLessThan(at('/api/compose.deploy'));
+	});
+
+	test.each([
+		['a kept container', { kept: true }],
+		['a container started in the second config.yaml was written', { sameSecond: true }],
+	])('%s is restarted to read the new config', async (_case, started) => {
+		const run = await pass({ ...started, passes: ['ok'] });
+		expect(run.code).toBe(0);
+		expect(callsOf(run, 'docker restart')).toEqual(['docker restart sync1']);
+		expect(callsOf(run, 'docker exec')).toEqual([
+			`docker exec sync1 bun src/cli.ts status --since ${run.restartedAt}`,
+		]);
+	});
+
+	test('a pass that broke off before Wealthfolio was up gets one restart', async () => {
+		const run = await pass({ passes: ['broke off'], afterRestart: ['none', 'ok'] });
+		expect(run.code).toBe(0);
+		expect(callsOf(run, 'docker restart')).toHaveLength(1);
+		expect(callsOf(run, 'docker exec').at(-1)).toEndWith(` --since ${run.restartedAt}`);
+		expect(run.output).toContain('1 connector(s) ok\n');
+	});
+
+	test('a pass that breaks off again is a failure', async () => {
+		const run = await pass({ passes: ['broke off'] });
+		expect(run.code).toBe(1);
+		expect(callsOf(run, 'docker restart')).toHaveLength(1);
+		expect(run.output).toContain('broke off: Wealthfolio is not up');
+		expect(run.output).toContain('a line of the sync log');
+		expect(run.output).toContain('(status exit code 1)');
+		expect(callsOf(run, 'docker logs')).toEqual(['docker logs --tail 20 sync1']);
+	});
+
+	// The restarts from before this rollout stay in the count of a container that was not restarted.
+	test('the pass is waited for, whatever Docker restarted earlier', async () => {
+		const run = await pass({ passes: ['none', 'none', 'ok'], restarts: [7] });
+		expect(run.code).toBe(0);
+		expect(polls(run)).toEqual([
+			'count',
+			'status',
+			...['sleep', 'count', 'status'],
+			...['sleep', 'count', 'status'],
+		]);
+		expect(run.output).toContain('1 connector(s) ok\n');
+	});
+
+	test('a failed connector fails the rollout', async () => {
+		const run = await pass({ passes: ['failed'] });
+		expect(run.code).toBe(1);
+		expect(run.output).toContain('  kraken: HTTP 429\n');
+		expect(run.output).toContain('rollout: a connector failed (see above); the app is deployed');
+		expect(callsOf(run, 'docker restart')).toEqual([]);
+		expect(callsOf(run, 'docker logs')).toEqual([]);
+	});
+
+	test.each<[string, Deploy, string[]]>([
+		['from none', { passes: ['none'], restarts: [0, 1] }, ['count', 'status', 'sleep', 'count']],
+		['from seven', { passes: ['none'], restarts: [7, 8] }, ['count', 'status', 'sleep', 'count']],
+		// `docker restart` clears the count, so what was read before it says nothing afterwards.
+		[
+			'after the restart of the rollout',
+			{ kept: true, passes: ['none'], restarts: [7, 0, 1] },
+			['count', 'count', 'sleep', 'count'],
+		],
+	])(
+		'a daemon that does not stay up stops the rollout at once, counted %s',
+		async (_case, deploy, expected) => {
+			const run = await pass(deploy);
+			expect(run.code).toBe(1);
+			expect(polls(run)).toEqual(expected);
+			expect(callsOf(run, 'docker logs')).toEqual(['docker logs --tail 20 sync1']);
+			expect(run.output).toContain('the wf-sync container restarted 1 time(s)');
+		},
+	);
+
+	test('a container that goes away during the wait is named', async () => {
+		const run = await pass({ passes: ['none'], restarts: [0, 0, null] });
+		expect(run.code).toBe(1);
+		expect(polls(run)).toEqual(['count', 'status', 'sleep', 'count', 'status', 'sleep', 'count']);
+		expect(run.output).toContain('rollout: cannot inspect the wf-sync container (sync1)');
+	});
+
+	test('the wait has a limit', async () => {
+		const run = await pass({ passes: ['none'], waitMinutes: 1 });
+		expect(run.code).toBe(1);
+		expect(callsOf(run, 'sleep 5')).toHaveLength(12);
+		expect(run.output).toContain('No finished pass yet');
+		expect(run.output).toContain('rollout: no finished pass after 1 minute(s)');
+		expect(callsOf(run, 'docker logs')).toEqual(['docker logs --tail 20 sync1']);
+	});
+
+	test('a missing container is named', async () => {
+		const run = await pass({ passes: ['ok'], missing: true });
+		expect(run.code).toBe(1);
+		expect(run.output).toContain('rollout: the wf-sync container is not running');
+		expect(callsOf(run, 'docker exec')).toEqual([]);
 	});
 });

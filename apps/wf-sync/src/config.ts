@@ -83,7 +83,23 @@ export function envReferences(text: string): EnvReference[] {
 const RESERVED = new Set(['id', 'type', 'name', 'enabled']);
 
 export function parseConfig(text: string, baseDir: string, env = process.env): Config {
-	const raw = obj(expandEnv(parse(text) ?? {}, env));
+	return configFrom(expandEnv(parse(text), env), baseDir);
+}
+
+/**
+ * The references of a config, after it passed the rules of `parseConfig` with every `${…}` standing for
+ * itself. The values aren't needed. References are compared as written, so a repeated `id` that only shows
+ * after substitution is not found, whether the values decide it or not (`${A}` and `${A:-x}`). One
+ * `NAME=value` per variable instead would make the ids `${A:-x}` and `${A:-y}` one and refuse them.
+ */
+export function checkConfig(text: string): EnvReference[] {
+	configFrom(parse(text), '.');
+	return envReferences(text);
+}
+
+/** The rules of a config, over its YAML with the variables already in place. */
+function configFrom(value: unknown, baseDir: string): Config {
+	const raw = obj(value);
 	const wf = obj(raw.wealthfolio);
 	const url = (str(wf.url) ?? '').replace(/\/+$/, '');
 	if (!url) throw new ConfigError('wealthfolio.url is required');

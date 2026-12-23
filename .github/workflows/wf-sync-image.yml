@@ -32,22 +32,54 @@ jobs:
       - name: Smoke
         # dry-run fetches and prints without touching Wealthfolio, so no server is needed;
         # it proves the image starts, parses a config, loads a built-in and a plugin connector.
+        # A connector that fails ends dry-run with code 2, which stops the step.
+        # `env` reads the config from stdin, as the rollout does. The daemon gets no Wealthfolio:
+        # with a password (any) its first pass breaks off at the login, `status` answers 1 and
+        # the healthcheck of the image turns the container unhealthy; it must still be running
+        # then, not dead of something else. Without a password every write fails and the answer is 2.
+        # `status` also answers 1 when it cannot read the record or fails itself, so only an answer
+        # with `broke off: ` counts; any other 1 is polled again until the limit.
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/config.yaml" <<'EOF'
-          wealthfolio: { url: 'http://wealthfolio.invalid:8088' }
+          wealthfolio: { url: 'http://wealthfolio.invalid:8088', password: smoke }
           state_file: ./data/state.json
           plugins_dir: ./plugins
           connectors:
             - { id: cash, type: manual, name: Cash, currency: UAH, cash: { UAH: 100 } }
-            - { id: example, type: ./example-bank.ts, balance: 42, currency: EUR }
+            - { id: example, type: ./example-bank.ts, balance: 42, currency: '${SMOKE_CURRENCY:-EUR}' }
           EOF
+          names="$(docker run --rm -i --network none wf-sync:smoke env -c /dev/stdin < "$RUNNER_TEMP/config.yaml")"
+          echo "$names"
+          [ "$names" = 'SMOKE_CURRENCY optional' ]
           out="$(docker run --rm -v "$RUNNER_TEMP/config.yaml:/app/config.yaml:ro" wf-sync:smoke dry-run)"
           echo "$out"
           grep -F 'UAH        100 (cash)' <<<"$out"
           grep -F 'EUR        42 (cash)' <<<"$out"
-          grep -F '2 connector(s) ok' <<<"$out"
           docker run --rm wf-sync:smoke --help | grep -F 'Usage: wf-sync'
+
+          trap '[ $? = 0 ] || docker logs wf-sync-smoke || true; docker rm -f wf-sync-smoke >/dev/null 2>&1 || true' EXIT
+          docker run -d --name wf-sync-smoke \
+            --health-interval 2s --health-start-period 1s --health-start-interval 1s --health-retries 1 \
+            -v "$RUNNER_TEMP/config.yaml:/app/config.yaml:ro" wf-sync:smoke
+          deadline=$((SECONDS + 60))
+          while true; do
+            code=0
+            answer="$(docker exec wf-sync-smoke bun src/cli.ts status 2>&1)" || code=$?
+            echo "$answer"
+            [[ $code != 1 || $answer != *'broke off: '* ]] || break
+            [[ $code = 1 || $code = 3 ]] || { echo "status answered $code, expected 3 and then 1"; exit 1; }
+            [ "$SECONDS" -lt "$deadline" ] || { echo "no broken-off pass in 60 seconds, status answered $code: $answer"; exit 1; }
+            sleep 1
+          done
+          deadline=$((SECONDS + 30))
+          while true; do
+            health="$(docker inspect -f '{{.State.Health.Status}}' wf-sync-smoke)"
+            [ "$health" != unhealthy ] || break
+            [ "$SECONDS" -lt "$deadline" ] || { echo "the container is $health after 30 seconds"; exit 1; }
+            sleep 1
+          done
+          [ "$(docker inspect -f '{{.State.Running}}' wf-sync-smoke)" = true ] || { echo 'the daemon is not running'; exit 1; }
       - name: Log in to ghcr.io
         if: github.event_name == 'push'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
