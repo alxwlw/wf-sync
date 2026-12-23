@@ -89,9 +89,10 @@ export function parseConfig(text: string, baseDir: string, env = process.env): C
 
 /**
  * The references of a config, after it passed the rules of `parseConfig` with every `${…}` standing for
- * itself. The values aren't needed. References are compared as written, so a repeated `id` that only shows
- * after substitution is not found, whether the values decide it or not (`${A}` and `${A:-x}`). One
- * `NAME=value` per variable instead would make the ids `${A:-x}` and `${A:-y}` one and refuse them.
+ * itself. A yes-or-no setting that holds one is the exception: it is not judged here. The values aren't
+ * needed. References are compared as written, so a repeated `id` that only shows after substitution is
+ * not found, whether the values decide it or not (`${A}` and `${A:-x}`). One `NAME=value` per variable
+ * instead would make the ids `${A:-x}` and `${A:-y}` one and refuse them.
  */
 export function checkConfig(text: string): EnvReference[] {
 	configFrom(parse(text), '.', true);

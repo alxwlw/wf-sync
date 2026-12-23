@@ -223,6 +223,8 @@ describe('yes or no', () => {
 	describe.each(settings)('$name', ({ name, yaml, read }) => {
 		const parsed = (value?: string, env: Record<string, string> = {}) =>
 			read(parseConfig(yaml(value), '/', env));
+		// An Error, not a string: the whole message is compared, so the value cannot be in it.
+		const refusal = new ConfigError(`${name} must be true or false`);
 
 		test.each([
 			['false', {}],
@@ -251,7 +253,7 @@ describe('yes or no', () => {
 		])('%s with %j is refused', (value, env) => {
 			const refused = () => parsed(value, env);
 			expect(refused).toThrow(ConfigError);
-			expect(refused).toThrow(`${name} must be true or false`);
+			expect(refused).toThrow(refusal);
 		});
 
 		// The variables are in place: a `${…}` that is left is not an answer.
@@ -261,7 +263,7 @@ describe('yes or no', () => {
 		])('%s with %j leaves a reference and is refused', (value, env) => {
 			const refused = () => parsed(value, env);
 			expect(refused).toThrow(ConfigError);
-			expect(refused).toThrow(`${name} must be true or false`);
+			expect(refused).toThrow(refusal);
 		});
 
 		test('checkConfig does not judge a nested default', () => {
@@ -275,7 +277,7 @@ describe('yes or no', () => {
 		});
 
 		test('checkConfig refuses a written word that is neither', () => {
-			expect(() => checkConfig(yaml('no'))).toThrow(`${name} must be true or false`);
+			expect(() => checkConfig(yaml('no'))).toThrow(refusal);
 		});
 	});
 });

@@ -258,7 +258,8 @@ connectors:
 ```
 
 Read options with `this.opt('x')` (a required string), `this.flag('x', true)` (yes or no: `true` or `false`,
-also from a variable, anything else is an error) and `this.optional('x', fallback)` (anything else).
+also from a variable, an empty value takes the default, anything else is an error) and
+`this.optional('x', fallback)` (anything else).
 
 `import … from 'wf-sync'` works from any folder: wf-sync registers the module before loading plugins. It
 exports `Connector`, `HoldingsSnapshot` and decimal helpers (`add`, `fromUnits`, …). A connector reaches the
