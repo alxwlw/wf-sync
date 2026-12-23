@@ -307,8 +307,9 @@ process. Every connector that calls an API runs against a mocked one (exchanges,
 mempool.space, Monobank). The engine runs on a Wealthfolio kept in memory, the REST client on a fake server, and one shared
 set of tests holds the two to the same behaviour. The price rules run on a table (`tests/table-prices.ts`),
 the network source of prices on fake answers. The engine was also checked against a locally built
-Wealthfolio server. `tests/rollout.test.ts` runs the real `deploy/dokploy-rollout.sh` with `op`, `docker`, `curl`
-and `tailscale` faked on `PATH`; it needs `jq` and bash 4.4 or newer.
+Wealthfolio server. `tests/rollout.test.ts` runs the real `deploy/dokploy-rollout.sh` with `op`, `docker`, `curl`,
+`tailscale` and `sleep` faked on `PATH`; it needs `jq`, bash 4.4 or newer and a `date` whose `-d` reads a time
+(GNU or uutils; BusyBox does not).
 
 ```text
 src/

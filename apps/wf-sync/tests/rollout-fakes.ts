@@ -1,10 +1,10 @@
 /**
  * Runs deploy/dokploy-rollout.sh with `op`, `docker`, `curl`, `tailscale` and `sleep` faked on PATH. A fake answers
  * the calls the rollout is expected to make, fails on any other and never starts the real program. This file
- * is also the fakes themselves: each wrapper on PATH runs it with the directory of the case and its name.
+ * is also the fakes of all but `sleep`: their wrappers on PATH run it with the directory of the case and a name.
  * `jq` and `date` are not faked: their wrappers log the arguments and run the real ones, so that a secret
  * passed to `jq` shows, and so does the moment the rollout reads the clock.
- * The fake `sleep` only logs its call, so no case waits.
+ * The fake `sleep` is the exception: it takes any call and only logs it, so no case waits.
  */
 
 import {
@@ -70,7 +70,7 @@ export interface RolloutRun {
 	code: number;
 	/** stdout and stderr together. */
 	output: string;
-	/** Every call of a fake and of `jq`: the program and its arguments, a line per call. */
+	/** Every call of a fake, of `jq` and of `date`: the program and its arguments, a line per call. */
 	calls: string[];
 	/** What Dokploy holds after the run. */
 	stored: Dokploy;
