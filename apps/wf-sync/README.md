@@ -79,7 +79,9 @@ To switch a connector on, add its entry to `config.yaml`, add a field to the 1Pa
 image lists the names that `config.yaml` refers to (`wf-sync env`), and the rollout writes them into the
 compose it deploys. `--check` refuses and names every `${NAME}` without a value; a `${NAME:-default}` without
 one keeps its default. A `${NAME}` that isn't set stops the whole config from loading, not only that
-connector.
+connector. `--check` also refuses a config that the daemon would not start with, such as a connector without a
+`type` or two connectors with one `id`; what depends on the values, like two variables that hold the same
+`id`, shows only when the daemon starts.
 
 ## Without Docker
 

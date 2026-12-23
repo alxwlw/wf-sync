@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { describe, expect, test } from 'bun:test';
 
-import { envReferences, loadConfig } from '../src/config.ts';
+import { checkConfig, envReferences, loadConfig } from '../src/config.ts';
 
 const EXAMPLE_CONFIG = join(import.meta.dir, '..', 'config.example.yaml');
 const EXAMPLE_ENV = join(import.meta.dir, '..', '.env.example');
@@ -82,5 +82,65 @@ describe('envReferences', () => {
 				`Environment variable ${missing} is not set`,
 			);
 		}
+	});
+});
+
+describe('checkConfig', () => {
+	const URL = "wealthfolio: { url: 'http://w.invalid' }";
+
+	test('a config without a url', () => {
+		expect(() => checkConfig('connectors: []')).toThrow('wealthfolio.url is required');
+	});
+
+	test('a connector without a type', () => {
+		expect(() => checkConfig(`${URL}\nconnectors: [{ id: a }]`)).toThrow(
+			"connectors[0]: 'type' is required",
+		);
+	});
+
+	test('two connectors of one id', () => {
+		const text = `${URL}\nconnectors: [{ id: a, type: manual }, { id: a, type: manual }]`;
+		expect(() => checkConfig(text)).toThrow('Duplicate connector id: a');
+	});
+
+	test('a url from a variable', () => {
+		expect(checkConfig("wealthfolio: { url: '${WF_URL}' }")).toEqual([
+			{ name: 'WF_URL', required: true },
+		]);
+	});
+
+	test('a url from a variable with an empty default', () => {
+		expect(checkConfig("wealthfolio: { url: '${WF_URL:-}' }")).toEqual([
+			{ name: 'WF_URL', required: false },
+		]);
+	});
+
+	test('ids from different variables', () => {
+		const text = `${URL}\nconnectors: [{ id: '\${A}', type: manual }, { id: '\${B}', type: manual }]`;
+		expect(checkConfig(text)).toEqual([
+			{ name: 'A', required: true },
+			{ name: 'B', required: true },
+		]);
+	});
+
+	test('ids from one variable with different defaults', () => {
+		const text = `${URL}\nconnectors: [{ id: '\${A:-x}', type: manual }, { id: '\${A:-y}', type: manual }]`;
+		expect(checkConfig(text)).toEqual([{ name: 'A', required: false }]);
+	});
+
+	test('an id equal to the name of a variable', () => {
+		const text = `${URL}\nconnectors: [{ id: A, type: manual }, { id: '\${A}', type: manual }]`;
+		expect(checkConfig(text)).toEqual([{ name: 'A', required: true }]);
+	});
+
+	test('a number from a variable', () => {
+		expect(checkConfig(`${URL}\ninterval_minutes: '\${N}'`)).toEqual([
+			{ name: 'N', required: true },
+		]);
+	});
+
+	test('config.example.yaml passes', () => {
+		const text = readFileSync(EXAMPLE_CONFIG, 'utf8');
+		expect(checkConfig(text)).toEqual(envReferences(text));
 	});
 });

@@ -16,7 +16,7 @@
 
 import { parseArgs } from 'node:util';
 
-import { envReferences, loadConfig, readConfig } from './config.ts';
+import { checkConfig, loadConfig, readConfig } from './config.ts';
 import { buildConnectors, type RunSummary, SyncEngine } from './engine.ts';
 import { errorMessage } from './json.ts';
 import {
@@ -74,7 +74,7 @@ async function runCommand(args: string[], world: World, host: Host): Promise<num
 	}
 	// Before loadConfig: it refuses a config whose variables are not set.
 	if (command === 'env') {
-		for (const { name, required } of envReferences(await readConfig(values.config))) {
+		for (const { name, required } of checkConfig(await readConfig(values.config))) {
 			host.out(`${name} ${required ? 'required' : 'optional'}`);
 		}
 		return 0;

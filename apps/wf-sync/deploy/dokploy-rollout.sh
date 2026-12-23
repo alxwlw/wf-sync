@@ -80,7 +80,7 @@ unset dokploy_key
 # before the loop: `op` may read the stdin of a loop that is fed through it.
 sync_image=$(awk '/ghcr.io\/alxwlw\/wf-sync/ { print $2; exit }' "$COMPOSE_FILE")
 listing=$(docker run --rm -i --network none "$sync_image" env -c /dev/stdin <"$CONFIG_FILE") ||
-	die "cannot list the names of $CONFIG_FILE: it is not valid YAML, or the image is older than the env command"
+	die "cannot list the names of $CONFIG_FILE: the config is refused (see above), or the image is older than the env command"
 refs=()
 [ -z "$listing" ] || mapfile -t refs <<<"$listing"
 

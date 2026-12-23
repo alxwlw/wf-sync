@@ -198,15 +198,28 @@ describe.concurrent('dokploy-rollout.sh', () => {
 	test.each([
 		[
 			'an image without the env command',
+			'--apply',
 			{ config: NEWEX, oldImage: true },
 			'Environment variable WF_PASSWORD is not set',
 		],
-		['a config that is not YAML', { config: 'connectors: [' }, 'flow sequence'],
-	])('%s is named', async (_case, options, stderr) => {
-		const run = await rollout('--apply', options);
+		['a config that is not YAML', '--apply', { config: 'connectors: [' }, 'flow sequence'],
+		[
+			'a config without a url',
+			'--apply',
+			{ config: 'connectors: []\n' },
+			'wealthfolio.url is required',
+		],
+		[
+			'a config without a url, on --check,',
+			'--check',
+			{ config: 'connectors: []\n' },
+			'wealthfolio.url is required',
+		],
+	] as const)('%s is named', async (_case, mode, options, stderr) => {
+		const run = await rollout(mode, options);
 		expect(run.code).toBe(1);
 		expect(run.output).toContain(
-			'it is not valid YAML, or the image is older than the env command',
+			'the config is refused (see above), or the image is older than the env command',
 		);
 		expect(run.output.toLowerCase()).toContain(stderr.toLowerCase());
 		expect(called(run, 'curl')).toBe(false);

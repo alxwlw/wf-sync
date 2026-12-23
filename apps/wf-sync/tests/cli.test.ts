@@ -108,6 +108,13 @@ describe('env', () => {
 		expect(res.out).toEqual([]);
 		expect(res.err.join('\n')).toContain('Flow sequence');
 	});
+
+	test('a config that the daemon would refuse prints no names', async () => {
+		const res = await cli(['env'], {
+			config: config({ password: "'${WF_PASSWORD}'", connectors: ['{ id: cash }'] }),
+		});
+		expect(res).toEqual({ code: 1, out: [], err: ["connectors[0]: 'type' is required"] });
+	});
 });
 
 describe('check', () => {
