@@ -38,23 +38,46 @@ export interface Config {
 
 const ENV_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*?))?\}/g;
 
+/** `value` with every string in it passed through `fn`; keys stay as they are. */
+function mapStrings(value: unknown, fn: (text: string) => string): unknown {
+	if (typeof value === 'string') return fn(value);
+	if (Array.isArray(value)) return value.map((v) => mapStrings(v, fn));
+	if (value && typeof value === 'object') {
+		return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mapStrings(v, fn)]));
+	}
+	return value;
+}
+
 export function expandEnv(
 	value: unknown,
 	env: Record<string, string | undefined> = process.env,
 ): unknown {
-	if (typeof value === 'string') {
-		return value.replace(ENV_RE, (_m, name: string, def?: string) => {
+	return mapStrings(value, (text) =>
+		text.replace(ENV_RE, (_m, name: string, def?: string) => {
 			const v = env[name];
 			if (v !== undefined) return v;
 			if (def !== undefined) return def;
 			throw new ConfigError(`Environment variable ${name} is not set`);
-		});
-	}
-	if (Array.isArray(value)) return value.map((v) => expandEnv(v, env));
-	if (value && typeof value === 'object') {
-		return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, expandEnv(v, env)]));
-	}
-	return value;
+		}),
+	);
+}
+
+/** A `${NAME}` that the config refers to. */
+export interface EnvReference {
+	name: string;
+	/** False when every mention brings its own value: `${NAME:-default}`. */
+	required: boolean;
+}
+
+/** The variables a config needs, in the order of their first mention. Reads no environment. */
+export function envReferences(text: string): EnvReference[] {
+	const required = new Map<string, boolean>();
+	mapStrings(parse(text), (value) => {
+		for (const [, name, def] of value.matchAll(ENV_RE))
+			required.set(name!, required.get(name!) === true || def === undefined);
+		return value;
+	});
+	return [...required].map(([name, needed]) => ({ name, required: needed }));
 }
 
 const RESERVED = new Set(['id', 'type', 'name', 'enabled']);
