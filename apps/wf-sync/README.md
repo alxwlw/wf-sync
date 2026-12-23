@@ -58,7 +58,8 @@ branch and `dirty` before the diff), so run it from an up-to-date `main`.
    its backups can be opened.** The host also needs read access to the secret of a Tailscale OAuth client,
    which the rollout mints the sidecar's single-use key with: `TS_KEY_REF` names its 1Password reference
    (the default is in `deploy/dokploy-rollout.sh`).
-2. Write `~/.config/wf-sync/config.yaml` from `config.example.yaml`. It holds no secrets, only `${NAME}`.
+2. Write `~/.config/wf-sync/config.yaml` from `config.example.yaml`. It holds no secrets, only `${NAME}`. Keep the
+   connectors you use, and add a field to the 1Password item for each `${NAME}` left, named as the variable.
 3. From `apps/wf-sync/deploy`, run `dokploy-rollout.sh --check`: it reads only and prints the compose and
    `config.yaml` diffs and each env name as new, changed, same or removed. Then `dokploy-rollout.sh --apply`
    finds or creates the app, replaces its env and config, deploys, waits for the node and for a finished sync pass. Run
@@ -286,7 +287,8 @@ process. Every connector that calls an API runs against a mocked one (exchanges,
 mempool.space, Monobank). The engine runs on a Wealthfolio kept in memory, the REST client on a fake server, and one shared
 set of tests holds the two to the same behaviour. The price rules run on a table (`tests/table-prices.ts`),
 the network source of prices on fake answers. The engine was also checked against a locally built
-Wealthfolio server.
+Wealthfolio server. `tests/rollout.test.ts` runs the real `deploy/dokploy-rollout.sh` with `op`, `docker`, `curl`
+and `tailscale` faked on `PATH`; it needs `jq` and bash 4.4 or newer.
 
 ```text
 src/
