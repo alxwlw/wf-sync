@@ -34,7 +34,15 @@ docker compose run --rm wf-sync dry-run   # what would be written, nothing goes 
 docker compose up -d                      # Wealthfolio + a sync every interval_minutes
 ```
 
-Follow the syncs with `docker compose logs -f wf-sync`.
+Follow the syncs with `docker compose logs -f wf-sync`. Ask how the last pass went with
+`docker compose exec wf-sync bun src/cli.ts status`; the exit code says:
+
+| Code | The last pass of the daemon                                                                          |
+| ---- | ---------------------------------------------------------------------------------------------------- |
+| 0    | finished without failures                                                                            |
+| 2    | finished, and some connectors failed; each is named with its error                                   |
+| 3    | none has finished yet (with `--since <time>`: none that began at that time or later)                 |
+| 1    | anything else: it broke off, `interval_minutes` + 60 minutes went by without one, or `status` failed |
 
 Wealthfolio is on http://localhost:8088. Already running one? Drop the `wealthfolio` service and point
 `wealthfolio.url` in `config.yaml` at it. The desktop app has no HTTP API; the server build does.
@@ -83,6 +91,7 @@ bun src/cli.ts run                # one pass; exit code 2 if a connector failed
 bun src/cli.ts daemon             # a pass every interval_minutes
 bun src/cli.ts dry-run            # what would be written, nothing goes to Wealthfolio
 bun src/cli.ts env                # the variables config.yaml refers to, one per line
+bun src/cli.ts status             # how the daemon's last pass went; --since <time> waits for a newer one
 bun src/cli.ts report Infra       # a top-level category per subcategory and month, as charged
 ```
 
@@ -114,7 +123,8 @@ Restrict keys to the server's IP wherever the exchange allows it.
 on its first save and keeps the old one beside it under the same name plus `.v1` (`state.json.v1`). The first
 save can also come from `check` or `dry-run`, because the Monobank connector notes the time of each request
 in this file. The copy comes from the first conversion; a later one does not refresh it. From this version on,
-a file written by a newer version is refused: wf-sync does not start.
+a file written by a newer version is refused: wf-sync does not start. Beside it the daemon keeps
+`last-pass.json`, the outcome of its last pass, which `status` reads and `run`, `dry-run` and `check` leave alone.
 
 To go back to an older image, with the Docker Compose setup above:
 
@@ -292,12 +302,13 @@ and `tailscale` faked on `PATH`; it needs `jq` and bash 4.4 or newer.
 
 ```text
 src/
-  cli.ts            the commands (run / daemon / dry-run / check / env / report) and `main`
+  cli.ts            the commands (run / daemon / dry-run / check / env / status / report) and `main`
   world.ts          the network, the clock, pauses and exchanges, as one interface
   world-real.ts     the real one; a test passes its own
   engine.ts         one sync pass
   book.ts           what to write and what the balance becomes
   state.ts          the state file
+  last-pass.ts      the daemon's record of its last pass, and what `status` answers about it
   wealthfolio.ts    what wf-sync asks of Wealthfolio, in its own words
   wealthfolio-http.ts  the REST client and the record format
   pricing.ts        price rules and quote modes: stablecoins → the source's own → DefiLlama → tickers
