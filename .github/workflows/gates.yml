@@ -11,4 +11,4 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   gates:
-    uses: alxwlw/stack/.github/workflows/gates.yml@a6f176684ff85c54d435c8c4d52b95c215c7a409
+    uses: alxwlw/stack/.github/workflows/gates.yml@6e2b645d41b779490c2b5817d81ea6f0a4acbffb

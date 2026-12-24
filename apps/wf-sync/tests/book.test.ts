@@ -303,7 +303,3 @@ describe('restore', () => {
 		expect({ book, records }).toEqual(before);
 	});
 });
-
-test('probe: a broken test', () => {
-	expect(1).toBe(2);
-});
