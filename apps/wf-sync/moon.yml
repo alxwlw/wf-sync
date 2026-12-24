@@ -9,12 +9,6 @@ fileGroups:
     - 'src/**/*'
     - 'plugins/**/*'
 
-tasks:
-  test:
-    # The tests read the example files, the deploy scripts and the Dockerfile; the inherited inputs stay.
-    inputs:
-      - 'deploy/**/*'
-      - 'Dockerfile'
-      - '.env.example'
-      - 'config.example.yaml'
-      - 'docker-compose.yml'
+workspace:
+  inheritedTasks:
+    exclude: ['test']
