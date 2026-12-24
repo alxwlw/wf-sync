@@ -1,7 +1,7 @@
 $schema: 'https://moonrepo.dev/schemas/tasks.json'
 
 # Canon file — sync-managed (group moon-tasks): edits happen in alxwlw/stack, not here.
-# Pair with @alxwlw/oxlint-config presets in the repo root .oxlintrc.json.
+# Pair with @alxwlw/oxlint-config presets in the repo root config: .oxlintrc.json, .oxlintrc.jsonc or oxlint.config.{ts,mts}.
 # Optional files are brace globs ('{a,b}', '/{a,b}'): moon warns on every run about a listed file that does not exist, a glob matching nothing stays silent.
 
 fileGroups:
@@ -32,8 +32,8 @@ tasks:
       - 'tsconfig.json'
       - '/tsconfig.options.json'
       - '/pnpm-lock.yaml'
-      - '/.oxlintrc.json'
+      - '/{.oxlintrc.json,.oxlintrc.jsonc,oxlint.config.{ts,mts}}'
       - '/{.prototools,.gitignore,package.json}'
-      - '{.gitignore,package.json,bunfig.toml}'
+      - '{.gitignore,package.json,bunfig.toml,.oxlintrc.json,.oxlintrc.jsonc,oxlint.config.{ts,mts}}'
     options:
       runFromWorkspaceRoot: false
