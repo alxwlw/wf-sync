@@ -18,6 +18,3 @@ tasks:
       - '.env.example'
       - 'config.example.yaml'
       - 'docker-compose.yml'
-  typecheck:
-    options:
-      runInCI: false
