@@ -1,0 +1,14 @@
+name: gates
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main, feat-cld/gates-probe]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  gates:
+    uses: alxwlw/stack/.github/workflows/gates.yml@a6f176684ff85c54d435c8c4d52b95c215c7a409
