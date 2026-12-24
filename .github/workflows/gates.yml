@@ -1,0 +1,18 @@
+# Проверки lint, format, typecheck и test идут через общий workflow стека. Черновик PR он пропускает,
+# поэтому в types нужен ready_for_review: без него PR, вышедший из черновика, не получит прогона.
+name: gates
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  gates:
+    uses: alxwlw/stack/.github/workflows/gates.yml@v1
+    with:
+      concurrency: '4'

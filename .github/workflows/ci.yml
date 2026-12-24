@@ -11,8 +11,8 @@ jobs:
         with:
           fetch-depth: 0
       - uses: alxwlw/stack/.github/actions/setup@v1
-      - run: pnpm exec stack check
-      - run: pnpm exec moon run :lint :format :typecheck :test
+        with:
+          install: false
       - name: gitleaks по всей истории
         run: gitleaks git --redact --no-banner .
       - run: proto run actionlint -- -color
