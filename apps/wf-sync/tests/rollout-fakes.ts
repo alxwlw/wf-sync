@@ -1,8 +1,8 @@
 /**
  * Runs deploy/dokploy-rollout.sh in a sandbox of `@alxwlw/stand`: `op`, `docker`, `curl`, `tailscale` and
- * `sleep` are fakes first on PATH. A fake answers the calls the rollout is expected to make, never starts the real
- * program, and refuses any other call, which fails the test. The stand's fakes answer more than that, so each is
- * narrowed here. Of a Dokploy request `curl` looks at the method, the address, `-o`, the place of the URL and the
+ * `sleep` are fakes first on PATH. A fake answers the calls the rollout is expected to make, as often as they come,
+ * and never starts the real program; a call to anything else, or of another shape, is refused and fails the test.
+ * The stand's fakes answer more than that, so each is narrowed here. Of a Dokploy request `curl` looks at the method, the address, `-o`, the place of the URL and the
  * body, not at the other flags and the headers. The script and the compose are copies, laid out as in the checkout:
  * `checkout/apps/wf-sync/{deploy,node_modules,package.json}`.
  * `jq` and `date` are not faked: the stand logs their arguments and runs the real ones, so that a secret passed
@@ -115,8 +115,8 @@ const NODE: TailscalePeer = {
 	Online: true,
 };
 /**
- * What a rollout over an existing app asks Dokploy: method, endpoint and query. `mounts.create` and `mounts.update`
- * are routes of this file.
+ * What a rollout over an existing app asks Dokploy: method, endpoint and query. `mounts.create` is a route of this
+ * file.
  */
 const DOKPLOY_CALLS: [method: 'GET' | 'POST', endpoint: string, query?: string][] = [
 	['GET', 'project.all'],
@@ -176,12 +176,10 @@ fi`,
 	};
 }
 
-/** `mounts.create` and `mounts.update`: the stand's Dokploy knows no mounts. */
-function mountRoutes(s: Stand, deploy: Deploy | undefined): CurlRoute[] {
+/** `mounts.create`: the stand's Dokploy knows no mounts. No run starts with one, so `mounts.update` has no route. */
+function mountRoute(s: Stand, deploy: Deploy | undefined): CurlRoute {
 	const jq = sq(s.real('jq'));
 	const date = sq(s.real('date'));
-	const rewrite = (filter: string): string =>
-		`n=$(${jq} --argjson b "$req" ${sq(filter)} "$D/dokploy/compose.json") && printf '%s\\n' "$n" >"$D/dokploy/compose.json"`;
 	// The container that the deploy keeps or recreates, by when config.yaml was written.
 	let start = '';
 	if (deploy) {
@@ -191,21 +189,11 @@ function mountRoutes(s: Stand, deploy: Deploy | undefined): CurlRoute[] {
 		start = `at=$(${date} -u -d "@$(($(${date} +%s) + ${offset}))" +%Y-%m-%dT%H:%M:%S)
 printf '%s' "$at.${millis}123456Z" >"$D/container/startedAt"`;
 	}
-	return [
-		{
-			match: `POST ${DOKPLOY_URL}/api/mounts.create`,
-			run: `${rewrite('.mounts += [{mountId: "m1"} + $b]')}\n${start}`,
-		},
-		{
-			match: `POST ${DOKPLOY_URL}/api/mounts.update`,
-			run: `if ${jq} -e --argjson b "$req" 'any(.mounts[]; .mountId == $b.mountId)' "$D/dokploy/compose.json" >/dev/null; then
-${rewrite('.mounts |= map(if .mountId == $b.mountId then .content = $b.content else . end)')}
-${start}
-else
-${UNEXPECTED_ROUTE}
-fi`,
-		},
-	];
+	return {
+		match: `POST ${DOKPLOY_URL}/api/mounts.create`,
+		run: `n=$(${jq} --argjson b "$req" '.mounts += [{mountId: "m1"} + $b]' "$D/dokploy/compose.json") && printf '%s\\n' "$n" >"$D/dokploy/compose.json"
+${start}`,
+	};
 }
 
 /** The routes of the stand's Dokploy that answer `DOKPLOY_CALLS`, on the panel's own address. */
@@ -249,7 +237,7 @@ fi`,
 	};
 	const dokployCalls = [
 		...(options.deploy ? [] : [stopHere]),
-		...mountRoutes(s, options.deploy),
+		mountRoute(s, options.deploy),
 		...dokployRoutes(dokploy),
 	];
 	const curl = fakeCurl(s, [authStatus, ...dokployCalls.map((route) => strictly(s, route))]);
