@@ -17,6 +17,8 @@ export interface Book {
 	ids: Record<string, number>;
 	/** Number of the next adjustment. A retry after a failed pass gets the same one. */
 	nextAdjustment: number;
+	/** A write was started and its success never saved: Wealthfolio may hold more than the book. */
+	unconfirmed?: true;
 }
 
 export type Entry =

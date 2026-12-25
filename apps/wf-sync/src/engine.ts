@@ -354,9 +354,18 @@ export class SyncEngine {
 
 	private async importTransactions(accountId: string, a: AccountData): Promise<number> {
 		const now = this.world.now();
-		// Without a book Wealthfolio is asked first: a lost state file is not a first import.
-		const known = this.state.books[a.key] ?? (await this.restoreBook(accountId, a, undefined, now));
+		const kept = this.state.books[a.key];
+		// Wealthfolio is asked first without a book (a lost state file is not a first import) and
+		// when the end of the last write is not known.
+		const known =
+			kept && !kept.unconfirmed ? kept : await this.restoreBook(accountId, a, kept, now);
 		let plan = settle(known, a, now);
+		// Saved before the write: a lost answer or a killed process leaves the mark behind. The book
+		// `settle` returns has none.
+		if (kept && plan.entries.length) {
+			kept.unconfirmed = true;
+			this.state.save();
+		}
 		try {
 			await this.writeEntries(accountId, a, plan.entries);
 		} catch (e) {

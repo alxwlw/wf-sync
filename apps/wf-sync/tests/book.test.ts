@@ -229,6 +229,14 @@ describe('settle', () => {
 		expect(book.nextAdjustment).toBe(4);
 	});
 
+	test('the book of a settled pass has no unconfirmed write', () => {
+		const book: Book = { ...booked('100'), unconfirmed: true };
+		const before = structuredClone(book);
+		const result = settle(book, { transactions: [], currentBalance: '50' }, NOW);
+		expect(result.book).toStrictEqual({ balance: '50', ids: {}, nextAdjustment: 2 });
+		expect(book).toStrictEqual(before);
+	});
+
 	test('a retry from the same book gets the same number', () => {
 		const book = booked('100');
 		const first = pass(book, { transactions: [], currentBalance: '50' });

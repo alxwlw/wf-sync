@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -182,7 +182,7 @@ describe('the balance in Wealthfolio', () => {
 		expect(await searches('70')).toBe(0);
 	});
 
-	test('a refusal keeps the old book: an operation deleted by hand stays deleted', async () => {
+	test('an unconfirmed write keeps the old book: an operation deleted by hand stays deleted', async () => {
 		const pass = account('deleted');
 		const seen = [op('x', 10, '-100', '900'), op('y', 11, '-50', '850')];
 		await pass({ transactions: seen });
@@ -200,7 +200,7 @@ describe('the balance in Wealthfolio', () => {
 		expect(cash('deleted')).toBe(830);
 	});
 
-	test('a refusal that leaves nothing to write still stores the book', async () => {
+	test('an unconfirmed write that leaves nothing to write still stores the book', async () => {
 		const pass = account('nothing');
 		await pass({ transactions: [], currentBalance: '100' });
 		wf.loseAnswerOnce();
@@ -229,5 +229,147 @@ describe('the balance in Wealthfolio', () => {
 		expect(summary.failed[0]?.error).toContain('refused: a is already in Wealthfolio');
 		expect(book('refused')).toBeUndefined();
 		expect(summary.activities).toBe(0);
+	});
+
+	test('a refusal keeps the old book: an operation deleted by hand stays deleted', async () => {
+		const pass = account('refusal');
+		const gone = op('gone', 10, '-100', '900');
+		const x = op('x', 11, '-50', '850');
+		await pass({ transactions: [gone, x] });
+		// The id of `gone` is dropped, `x` is stamped again.
+		world.time = daysFromNow(121);
+		await pass({ transactions: [x] });
+		wf.entries.splice(
+			wf.entries.findIndex((r) => r.accountKey === 'refusal' && r.id === 'x'),
+			1,
+		);
+		world.time = daysFromNow(122);
+		const summary = await pass({ transactions: [gone, x] });
+		expect(summary.failed).toEqual([]);
+
+		expect(ids('refusal')).toEqual(['opening', 'gone', 'adj-1']);
+		expect(cash('refusal')).toBe(850);
+	});
+
+	test('a balance that comes back after a lost answer is followed', async () => {
+		const pass = account('comeback');
+		await pass({ transactions: [], currentBalance: '100' });
+		wf.loseAnswerOnce();
+		const failed = await pass({ transactions: [], currentBalance: '50' });
+		expect(failed.failed.map((f) => f.id)).toEqual(['comeback']);
+		const summary = await pass({ transactions: [], currentBalance: '100' });
+		expect(summary.failed).toEqual([]);
+
+		expect(cash('comeback')).toBe(100);
+		expect(ids('comeback')).toEqual(['opening', 'adj-1', 'adj-2']);
+	});
+
+	test('an operation that left the source after a lost answer is not adjusted away', async () => {
+		const pass = account('left');
+		const a = op('a', 10, '-100', '900');
+		await pass({ transactions: [a] });
+		wf.loseAnswerOnce();
+		const failed = await pass({ transactions: [a, op('b', 11, '-50', '850')] });
+		expect(failed.failed.map((f) => f.id)).toEqual(['left']);
+		const summary = await pass({ transactions: [], currentBalance: '850' });
+		expect(summary.failed).toEqual([]);
+
+		expect(cash('left')).toBe(850);
+		expect(ids('left')).toEqual(['opening', 'a', 'b']);
+	});
+
+	test('a process killed after a write follows the source', async () => {
+		const pass = account('killed');
+		const stateFile = join(dir, 'killed.json');
+		const atTheWrite = join(dir, 'killed.at-the-write.json');
+		await pass({ transactions: [], currentBalance: '100' });
+		const write = wf.addEntries.bind(wf);
+		const addEntries = spyOn(wf, 'addEntries').mockImplementationOnce(async (...args) => {
+			await write(...args);
+			copyFileSync(stateFile, atTheWrite);
+		});
+		await pass({ transactions: [], currentBalance: '50' });
+		addEntries.mockRestore();
+		// Nothing the pass saved after the write survives the kill.
+		copyFileSync(atTheWrite, stateFile);
+		const summary = await pass({ transactions: [], currentBalance: '100' });
+		expect(summary.failed).toEqual([]);
+
+		expect(cash('killed')).toBe(100);
+	});
+
+	test('an unconfirmed write is looked up once', async () => {
+		const pass = account('once');
+		await pass({ transactions: [], currentBalance: '100' });
+		wf.failEntriesOnce();
+		const failed = await pass({ transactions: [], currentBalance: '50' });
+		expect(failed.failed.map((f) => f.id)).toEqual(['once']);
+		const searches = async () => {
+			wf.calls.length = 0;
+			const summary = await pass({ transactions: [], currentBalance: '50' });
+			expect(summary.failed).toEqual([]);
+			return wf.calls.filter((c) => c === 'heldEntries').length;
+		};
+
+		expect(await searches()).toBe(1);
+		expect(await searches()).toBe(0);
+		expect(cash('once')).toBe(50);
+		expect(book('once')).not.toHaveProperty('unconfirmed');
+	});
+
+	test('records that cannot be read write nothing', async () => {
+		const pass = account('unread');
+		await pass({ transactions: [], currentBalance: '100' });
+		wf.loseAnswerOnce();
+		await pass({ transactions: [], currentBalance: '50' });
+		const heldEntries = spyOn(wf, 'heldEntries').mockRejectedValueOnce(new Error('no records'));
+		wf.calls.length = 0;
+		const failed = await pass({ transactions: [], currentBalance: '100' });
+		heldEntries.mockRestore();
+
+		expect(failed.failed).toEqual([{ id: 'unread', error: 'no records' }]);
+		expect(wf.calls).not.toContain('addEntries');
+		expect(book('unread')?.unconfirmed).toBe(true);
+
+		const summary = await pass({ transactions: [], currentBalance: '100' });
+		expect(summary.failed).toEqual([]);
+		expect(cash('unread')).toBe(100);
+	});
+
+	test('a pass that writes asks for no records', async () => {
+		const pass = account('quiet');
+		await pass({ transactions: [op('a', 10, '-100', '900')] });
+		wf.calls.length = 0;
+		const summary = await pass({ transactions: [op('b', 11, '-50', '850')] });
+		expect(summary.failed).toEqual([]);
+
+		expect(wf.calls).toEqual(['login', 'ensureBaseCurrency', 'accounts', 'addEntries']);
+	});
+
+	test('the state is saved before a write, not without one', async () => {
+		const state = new State(join(dir, 'saves.json'));
+		const connector = new StaticConnector('saves', 'x', undefined, {}, ctx());
+		const save = spyOn(state, 'save');
+		const saves = async (currentBalance: string) => {
+			connector.accounts = [
+				{
+					key: 'saves',
+					name: 'saves',
+					currency: 'UAH',
+					accountType: 'CASH',
+					transactions: [],
+					currentBalance,
+				},
+			];
+			save.mockClear();
+			const engine = new SyncEngine(config, state, wf, enginePrices(), world, log);
+			const summary = await engine.run([connector]);
+			expect(summary.failed).toEqual([]);
+			return save.mock.calls.length;
+		};
+		await saves('100');
+
+		expect(await saves('50')).toBe(2);
+		expect(await saves('50')).toBe(1);
 	});
 });
