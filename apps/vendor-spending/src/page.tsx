@@ -19,7 +19,7 @@ import { useState } from 'react';
 import { useFormats } from './format.ts';
 import { HintsCard } from './hints-card.tsx';
 import { MonthChart } from './month-chart.tsx';
-import { loadSince, type PageModel, pageModel } from './page-model.ts';
+import { loadSince, type PageModel, pageModel, SHOWN_MONTHS } from './page-model.ts';
 import { familiesOf, loadOperations, type SpendingSource } from './source.ts';
 import { VendorTable } from './vendor-table.tsx';
 
@@ -173,7 +173,13 @@ export function Page({ api, now = () => new Date() }: PageProps) {
 		if (!family) return <p>Choose a category to see what each vendor costs.</p>;
 		if (!operations.data) return <Loading />;
 		const model = pageModel(operations.data, family, today);
-		if (!model.groups.length) return <p>No charges in {family.name} in the last 12 months.</p>;
+		if (!model.groups.length) {
+			return (
+				<p>
+					No charges in {family.name} in the last {SHOWN_MONTHS} months.
+				</p>
+			);
+		}
 		// Keyed, so that the chosen row and currency go with their category.
 		return <Report key={family.id} model={model} category={family.name} />;
 	};

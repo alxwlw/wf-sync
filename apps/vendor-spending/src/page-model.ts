@@ -16,7 +16,7 @@ import { type Hint, hintsFor, levelAt, spikeAt } from './hints.ts';
 import type { Family } from './source.ts';
 import { vendorCharges, type VendorLine, vendorLines } from './vendors.ts';
 
-export const LOADED_MONTHS = 14;
+const LOADED_MONTHS = 14;
 export const SHOWN_MONTHS = 12;
 
 export interface Cell {

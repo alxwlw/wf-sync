@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 
 import { QueryClient } from '@tanstack/react-query';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import type { AddonContext, CashActivitySearchRequest } from '@wealthfolio/addon-sdk';
 import type { ComponentType } from 'react';
 
@@ -411,6 +411,58 @@ describe('the table', () => {
 	});
 });
 
+describe('where the table is scrolled to', () => {
+	// Wider than its box: the stub stands in for the layout happy-dom does not have.
+	const WIDTH = 1500;
+	beforeAll(() => {
+		Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
+			configurable: true,
+			get: () => WIDTH,
+		});
+	});
+	afterAll(() => void Reflect.deleteProperty(HTMLElement.prototype, 'scrollWidth'));
+
+	const box = async () => (await table()).closest<HTMLElement>('.vs-scroll')!;
+
+	test('it opens at its right end, at the latest months and the totals', async () => {
+		mount();
+		expect((await box()).scrollLeft).toBe(WIDTH);
+	});
+
+	test('a chosen row, an opened row and a refetch leave it where the reader has put it', async () => {
+		let amount = '5';
+		const client = newClient();
+		mount({
+			client,
+			spending: fakeSpending({
+				searchCashActivities: async () => ({
+					items: [...INFRA, charge('Alpha Cloud', 'software', '2026-12-09', amount)],
+				}),
+			}),
+		});
+		const scroll = await box();
+		scroll.scrollLeft = 40;
+		await click(await button('Software'));
+		expect(scroll.scrollLeft).toBe(40);
+		await click(await button('Vendors of Software'));
+		expect(scroll.scrollLeft).toBe(40);
+		amount = '7';
+		await act(() => client.refetchQueries());
+		// The new data has reached the table.
+		await waitFor(() => expect(cellsOf('Software')).toContain('7.00'));
+		expect(await box()).toBe(scroll);
+		expect(scroll.scrollLeft).toBe(40);
+	});
+
+	test('the table of another category opens at its right end too', async () => {
+		mount();
+		(await box()).scrollLeft = 40;
+		await choose('Food');
+		await screen.findByRole('rowheader', { name: 'Food' });
+		expect((await box()).scrollLeft).toBe(WIDTH);
+	});
+});
+
 describe('the hints', () => {
 	const hints = () =>
 		within(screen.getByRole('heading', { name: 'Worth a look' }).parentElement!)
@@ -445,6 +497,21 @@ describe('the hints', () => {
 		mount({ spending: fakeSpending({ searchCashActivities: async () => ({ items }) }) });
 		await table();
 		expect(hints()).toEqual([['↑', 'Hosting', 'Nov', '€50.00, usually €10.00']]);
+	});
+
+	test('a usual number of payments with a half is told as both neighbours', async () => {
+		// One payment in July and August, two in September and October: the median is 1.5.
+		const items = ['07', '08', '09', '09', '10', '10', '11', '11'].map((m) =>
+			charge(
+				'Alpha Cloud',
+				'software',
+				`2026-${m}-05`,
+				m === '07' || m === '08' ? '10' : m === '11' ? '10' : '5',
+			),
+		);
+		mount({ spending: fakeSpending({ searchCashActivities: async () => ({ items }) }) });
+		expect(await screen.findByText('2 payments, usually 1 or 2')).toBeDefined();
+		expect(screen.queryByText(/payments, not/)).toBeNull();
 	});
 
 	test('nothing to tell: no card', async () => {

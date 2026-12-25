@@ -86,6 +86,9 @@
 .vs-who {
 	flex: none;
 	width: 12rem;
+	/* A long name wraps inside the card, with or without spaces. */
+	max-width: 100%;
+	overflow-wrap: anywhere;
 }
 
 @media (max-width: 40rem) {

@@ -1,7 +1,7 @@
 /** The table "vendor × month", grouped by currency. A row of several vendors opens into them. */
 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@wealthfolio/ui';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import { useFormats } from './format.ts';
 import type { CurrencyGroup, Line, TableLine } from './page-model.ts';
@@ -96,8 +96,15 @@ interface VendorTableProps extends Choice {
 
 export function VendorTable({ months, currentMonth, groups, ...choice }: VendorTableProps) {
 	const { month: monthName } = useFormats();
+	const box = useRef<HTMLDivElement>(null);
+	// Opens at the right end, where the latest months and the sums are. Once: another category is
+	// another table, and nothing else may move what the reader has scrolled to.
+	useLayoutEffect(() => {
+		const scroll = box.current!.querySelector('.vs-scroll')!;
+		scroll.scrollLeft = scroll.scrollWidth;
+	}, []);
 	return (
-		<div>
+		<div ref={box}>
 			<Table containerClassName="vs-scroll" className="vs-table">
 				<TableHeader>
 					<TableRow>

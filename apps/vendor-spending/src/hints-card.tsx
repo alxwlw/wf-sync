@@ -8,6 +8,12 @@ import type { Hint } from './hints.ts';
 
 const SHOWN_HINTS = 5;
 
+/** The median of an even number of months can lie between two numbers: both are told. */
+const usually = (payments: number) =>
+	Number.isInteger(payments)
+		? `not ${payments}`
+		: `usually ${Math.floor(payments)} or ${Math.ceil(payments)}`;
+
 function HintLine({ hint }: { hint: Hint }) {
 	const { money, month, day } = useFormats();
 	const spike = hint.kind === 'spike';
@@ -28,7 +34,7 @@ function HintLine({ hint }: { hint: Hint }) {
 					</span>
 					{hint.payments > hint.usual.payments && (
 						<span className="vs-muted">
-							{hint.payments} payments, not {hint.usual.payments}
+							{hint.payments} payments, {usually(hint.usual.payments)}
 						</span>
 					)}
 				</>
