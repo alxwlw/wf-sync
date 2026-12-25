@@ -46,6 +46,8 @@ export function MonthChart({ currency, data }: { currency: string; data: MonthPo
 						name="Usual"
 						stroke="var(--foreground)"
 						strokeDasharray="4 3"
+						// The dots take the dashes of the line unless told not to.
+						dot={{ r: 2.5, fill: 'var(--foreground)', strokeDasharray: 'none' }}
 						isAnimationActive={false}
 					/>
 				)}

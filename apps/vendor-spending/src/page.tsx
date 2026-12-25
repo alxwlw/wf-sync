@@ -128,10 +128,12 @@ export function Page({ api, now = () => new Date() }: PageProps) {
 		queryKey: ['vendor-spending', 'categories'],
 		queryFn: () => api.spending.getCategories('expense'),
 	});
-	// A storage that fails only forgets the choice. Nothing is cached: the page writes there itself.
+	// A storage that fails only forgets the choice, at once: it is not asked again. A failure keeps
+	// what was read before it. Nothing outlives the page: it writes there itself.
 	const stored = useQuery({
 		queryKey: ['vendor-spending', 'category'],
-		queryFn: () => api.storage.get(CATEGORY_KEY).catch(() => null),
+		queryFn: () => api.storage.get(CATEGORY_KEY),
+		retry: false,
 		gcTime: 0,
 	});
 	const families = familiesOf(categories.data ?? []);
@@ -151,7 +153,10 @@ export function Page({ api, now = () => new Date() }: PageProps) {
 		if (spending.data === false) {
 			return <p>Spending is turned off in Wealthfolio. Turn it on in Settings → Spending.</p>;
 		}
-		const failed = [spending, categories, operations].filter((query) => query.error !== null);
+		// The host reads again when the window gets the focus. A failure then leaves what is shown.
+		const failed = [spending, categories, operations].filter(
+			(query) => query.error !== null && query.data === undefined,
+		);
 		if (failed.length) {
 			return (
 				<Failure

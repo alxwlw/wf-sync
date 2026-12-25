@@ -13,7 +13,7 @@ function HintLine({ hint }: { hint: Hint }) {
 	const spike = hint.kind === 'spike';
 	return (
 		<li className="vs-hint">
-			<span aria-hidden="true" className={spike ? 'vs-spike' : 'vs-new'}>
+			<span aria-hidden="true" className={spike ? 'vs-mark vs-spike' : 'vs-mark vs-new'}>
 				{spike ? '↑' : '●'}
 			</span>
 			<span className="vs-who">

@@ -4,9 +4,11 @@ import type { Dec } from '@alxwlw/wf-sync/spending';
 import { useAmountFormatting, useDateFormatting } from '@wealthfolio/ui';
 
 const TWO_DECIMALS = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+// The ticks are round numbers: every decimal they have is printed, and no other.
+const COMPACT = { notation: 'compact', maximumFractionDigits: 8 } as const;
 
 export function useFormats() {
-	const { formatAmount, formatDecimalAmount, formatCompactAmount } = useAmountFormatting();
+	const { formatAmount, formatDecimalAmount, currencyLocale } = useAmountFormatting();
 	const { formatCalendarDate } = useDateFormatting();
 	return {
 		/** With the currency sign. */
@@ -14,7 +16,9 @@ export function useFormats() {
 		/** For a column of one currency: two decimals, no sign. */
 		plain: (value: Dec | number, currency: string) =>
 			formatDecimalAmount(value, currency, TWO_DECIMALS),
-		tick: (value: number, currency: string) => formatCompactAmount(value, currency, false),
+		/** A tick of an axis: compact from a thousand up, and with the decimals that tell ticks apart. */
+		tick: (value: number, currency: string) =>
+			new Intl.NumberFormat(currencyLocale(currency), COMPACT).format(value),
 		/** A YYYY-MM month by its short name; January says the year too. */
 		month: (month: string) =>
 			formatCalendarDate(

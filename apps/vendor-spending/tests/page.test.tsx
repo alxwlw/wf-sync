@@ -1,158 +1,33 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import type {
-	AddonContext,
-	CashActivity,
-	CashActivitySearchRequest,
-	SpendCategory,
-	StorageAPI,
-} from '@wealthfolio/addon-sdk';
+import { QueryClient } from '@tanstack/react-query';
+import { act, render, screen, within } from '@testing-library/react';
+import type { AddonContext, CashActivitySearchRequest } from '@wealthfolio/addon-sdk';
 import type { ComponentType } from 'react';
 
 import enable from '../src/addon.tsx';
-import * as charts from '../src/month-chart.tsx';
-import { Page, type PageProps } from '../src/page.tsx';
-import type { SpendingSource } from '../src/source.ts';
 import { on, operation } from './operations.ts';
+import {
+	button,
+	cellsOf,
+	charge,
+	choose,
+	click,
+	deferred,
+	fakeSpending,
+	FOOD,
+	INFRA,
+	layOut,
+	memory,
+	mount,
+	newClient,
+	NOW,
+	stopLayingOut,
+	table,
+} from './page-kit.tsx';
 
-const NOW = new Date('2026-12-20T12:00:00Z');
-
-// The chart is checked by what it is given; the real one still draws.
-const drawn = spyOn(charts, 'MonthChart');
-beforeEach(() => drawn.mockClear());
-afterAll(() => drawn.mockRestore());
-
-// happy-dom lays nothing out, and the chart draws only into a box with a size.
-const SIZE = { clientWidth: 600, clientHeight: 240 };
-beforeAll(() => {
-	for (const [name, value] of Object.entries(SIZE)) {
-		Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get: () => value });
-	}
-});
-afterAll(() => {
-	for (const name of Object.keys(SIZE)) Reflect.deleteProperty(HTMLElement.prototype, name);
-});
-
-const category = (categoryId: string, name: string, path = name) =>
-	({ categoryId, name, path }) as SpendCategory;
-
-const CATEGORIES = [
-	category('infra', 'Infra'),
-	category('software', 'Software', 'Infra / Software'),
-	category('hosting', 'Hosting', 'Infra / Hosting'),
-	category('food', 'Food'),
-];
-
-const charge = (name: string, filed: string, day: string, amount: string, currency = 'USD') =>
-	operation({
-		payee: { id: `p-${name}`, name } as CashActivity['payee'],
-		category: filed,
-		currency,
-		amount,
-		activityDate: on(day),
-	});
-
-/**
- * USD: Alpha Cloud 20 a month but December, and Delta AI new in November.
- * EUR: Beta Host 32 a month, 96 in three payments in November.
- */
-const INFRA = [
-	...['01', '06', '07', '08', '09', '10', '11'].map((m) =>
-		charge('Alpha Cloud', 'software', `2026-${m}-05`, '20'),
-	),
-	charge('Delta AI', 'software', '2026-11-13', '12'),
-	...['08', '09', '10', '11', '11', '11', '12'].map((m) =>
-		charge('Beta Host', 'hosting', `2026-${m}-07`, '32', 'EUR'),
-	),
-];
-
-const FOOD = [charge('Delta AI', 'food', '2026-12-02', '5')];
-
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((done) => {
-		resolve = done;
-	});
-	return { promise, resolve };
-}
-
-function fakeSpending(over: Partial<Record<keyof SpendingSource, unknown>> = {}) {
-	return {
-		isEnabled: async () => true,
-		getCategories: async () => CATEGORIES,
-		searchCashActivities: async ({ categoryIds }: CashActivitySearchRequest) => ({
-			items: categoryIds!.includes('infra') ? INFRA : FOOD,
-		}),
-		...over,
-	} as unknown as SpendingSource;
-}
-
-function memory(chosen?: string) {
-	const values = new Map(chosen === undefined ? [] : [['category', chosen]]);
-	const storage: StorageAPI = {
-		get: async (key) => values.get(key) ?? null,
-		set: async (key, value) => void values.set(key, value),
-		delete: async (key) => void values.delete(key),
-	};
-	return { values, storage };
-}
-
-const newClient = (staleTime = 0) =>
-	new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } });
-
-function mount({
-	spending = fakeSpending(),
-	storage = memory('infra').storage,
-	client = newClient(),
-	now = () => NOW,
-}: Partial<PageProps['api']> & { client?: QueryClient; now?: () => Date } = {}) {
-	return render(
-		<QueryClientProvider client={client}>
-			<Page api={{ spending, storage }} now={now} />
-		</QueryClientProvider>,
-	);
-}
-
-const click = (element: HTMLElement) =>
-	act(async () => {
-		fireEvent.click(element);
-	});
-
-async function choose(name: string) {
-	await click(await screen.findByRole('combobox', { name: 'Category' }));
-	const option = await screen.findByRole('option', { name });
-	// The list takes a click only on the highlighted item, or from a finger.
-	await act(async () => {
-		fireEvent.pointerDown(option, { pointerType: 'touch' });
-		fireEvent.click(option);
-	});
-}
-
-const button = (name: string) => screen.findByRole('button', { name });
-const table = () => screen.findByRole('table');
-
-/** The texts of the cells of the table row whose name starts with `name`. */
-function cellsOf(name: string) {
-	const header = screen
-		.getAllByRole('rowheader')
-		.find((th) => th.textContent!.replace(/^[▸▾]/, '') === name)!;
-	return [...header.closest('tr')!.children].slice(1).map((cell) => cell.textContent);
-}
-
-/** What the chart was given last, by month. */
-function chart() {
-	const { currency, data } = drawn.mock.lastCall![0];
-	return {
-		currency,
-		months: data.map((point) => point.month),
-		amounts: data.map((point) => point.amount),
-		usual: data.map((point) => point.usual),
-	};
-}
-
-const title = () => screen.getByRole('heading', { level: 2, name: /, (USD|EUR)$/ }).textContent;
+beforeAll(layOut);
+afterAll(stopLayingOut);
 
 const NOT_CHOSEN = 'Choose a category to see what each vendor costs.';
 
@@ -284,6 +159,70 @@ describe('the states of the page', () => {
 		expect(await table()).toBeDefined();
 		expect(screen.queryByRole('alert')).toBeNull();
 		expect(calls).toBe(2);
+	});
+});
+
+describe('a read that fails when the data is already shown', () => {
+	/** The client asks again, as it does when the window gets the focus. */
+	const readAgain = (client: QueryClient) =>
+		act(async () => {
+			await client.refetchQueries();
+			// The client tells its readers on the next tick.
+			await new Promise((done) => setTimeout(done, 0));
+		});
+
+	test.each(['isEnabled', 'getCategories', 'searchCashActivities'] as const)(
+		'%s: the table and the chosen row stay',
+		async (call) => {
+			let lost = false;
+			const answering = fakeSpending() as unknown as Record<
+				string,
+				(...args: unknown[]) => Promise<unknown>
+			>;
+			const client = newClient();
+			mount({
+				client,
+				spending: fakeSpending({
+					[call]: async (...args: unknown[]) => {
+						if (lost) throw new Error('lost');
+						return answering[call]!(...args);
+					},
+				}),
+			});
+			await click(await button('Hosting'));
+			lost = true;
+			await readAgain(client);
+			expect(
+				client
+					.getQueryCache()
+					.findAll()
+					.map((query) => query.state.status),
+			).toContain('error');
+			expect(screen.queryByRole('alert')).toBeNull();
+			expect(screen.getByRole('table')).toBeDefined();
+			expect(screen.getByRole('heading', { name: 'Hosting, EUR' })).toBeDefined();
+		},
+	);
+
+	test('the storage: the category it gave before stays', async () => {
+		let lost = false;
+		const { storage } = memory('infra');
+		const client = newClient();
+		mount({
+			client,
+			storage: {
+				...storage,
+				get: async (key) => {
+					if (lost) throw new Error('lost');
+					return storage.get(key);
+				},
+			},
+		});
+		await table();
+		lost = true;
+		await readAgain(client);
+		expect(screen.getByRole('table')).toBeDefined();
+		expect(screen.getByRole('combobox', { name: 'Category' }).textContent).toBe('Infra');
 	});
 });
 
@@ -486,8 +425,10 @@ describe('the hints', () => {
 			['●', 'Delta AI Software', 'new, first charged Nov 13, $12.00'],
 		]);
 		// The warning colour is for spikes only.
-		expect(screen.getByText('↑', { selector: '.vs-hint > span' }).className).toBe('vs-spike');
-		expect(screen.getByText('●').className).toBe('vs-new');
+		expect(screen.getByText('↑', { selector: '.vs-hint > span' }).className).toBe(
+			'vs-mark vs-spike',
+		);
+		expect(screen.getByText('●').className).toBe('vs-mark vs-new');
 		expect(screen.queryByRole('button', { name: /^Show/ })).toBeNull();
 	});
 
@@ -524,166 +465,6 @@ describe('the hints', () => {
 		await click(await button('Show 2 more'));
 		expect(names()).toEqual([7, 6, 5, 4, 3, 2, 1].map((n) => `Vendor ${n} Software`));
 		expect(screen.queryByRole('button', { name: /^Show/ })).toBeNull();
-	});
-});
-
-describe('the chart', () => {
-	const MONTHS = 'Jan 2026,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec'.split(',');
-	const none = (count: number) => Array<number | undefined>(count).fill(undefined);
-	const bars = () => document.querySelectorAll('.recharts-bar-rectangle path').length;
-	const lines = () => document.querySelectorAll('.recharts-line-curve').length;
-
-	test('the currency with more charges comes first, as the category without a level', async () => {
-		mount();
-		await table();
-		expect(title()).toBe('Infra, USD');
-		expect(chart()).toEqual({
-			currency: 'USD',
-			months: MONTHS,
-			amounts: [20, ...none(4), 20, 20, 20, 20, 20, 32, undefined],
-			usual: none(12),
-		});
-		expect(bars()).toBe(7);
-		expect(lines()).toBe(0);
-		expect(
-			within(screen.getByRole('group', { name: 'Currency' }))
-				.getAllByRole('button')
-				.map((b) => [b.textContent, b.getAttribute('aria-pressed')]),
-		).toEqual([
-			['EUR', 'false'],
-			['USD', 'true'],
-		]);
-	});
-
-	test('its amounts are written in the currency shown, on the axis and under the pointer', async () => {
-		mount({ storage: memory('food').storage });
-		await table();
-		const ticks = () =>
-			[
-				...document.querySelectorAll(
-					'.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value',
-				),
-			].map((tick) => tick.textContent);
-		expect(ticks()).toEqual(['0', '2', '4', '6', '8']);
-		expect(document.querySelectorAll('.recharts-cartesian-grid-vertical')).toHaveLength(0);
-		expect(document.querySelectorAll('.recharts-cartesian-axis-tick-line')).toHaveLength(5);
-		await act(async () => {
-			fireEvent.mouseMove(document.querySelector('.recharts-wrapper')!, {
-				clientX: 320,
-				clientY: 100,
-			});
-			await new Promise((done) => setTimeout(done, 50));
-		});
-		expect(document.querySelector('.recharts-tooltip-wrapper')!.textContent).toBe(
-			'DecAmount: $5.00',
-		);
-	});
-
-	test('one currency needs no switch', async () => {
-		mount({ storage: memory('food').storage });
-		await table();
-		expect(screen.queryByRole('group', { name: 'Currency' })).toBeNull();
-		expect(title()).toBe('Food, USD');
-	});
-
-	test('the other currency is chosen by the switch, and the chosen one stays', async () => {
-		mount();
-		await table();
-		await click(await button('EUR'));
-		expect(title()).toBe('Infra, EUR');
-		expect(chart().amounts).toEqual([...none(7), 32, 32, 32, 96, 32]);
-		await click(await button('EUR'));
-		expect(title()).toBe('Infra, EUR');
-	});
-
-	test('choosing a row shows it alone in the chart, choosing it again brings the category back', async () => {
-		mount();
-		const name = await button('Hosting');
-		await click(name);
-		expect(name.getAttribute('aria-pressed')).toBe('true');
-		expect(title()).toBe('Hosting, EUR');
-		expect(chart()).toEqual({
-			currency: 'EUR',
-			months: MONTHS,
-			amounts: [...none(7), 32, 32, 32, 96, 32],
-			usual: [...none(10), 32, 32],
-		});
-		expect(lines()).toBe(1);
-		await click(name);
-		expect(name.getAttribute('aria-pressed')).toBe('false');
-		// The category, in the currency of the row that was chosen.
-		expect(title()).toBe('Infra, EUR');
-		expect(chart().usual).toEqual(none(12));
-	});
-
-	test('a row of several vendors has no level line, one of its vendors has', async () => {
-		mount();
-		await click(await button('Software'));
-		expect(title()).toBe('Software, USD');
-		expect(chart().amounts).toEqual([20, ...none(4), 20, 20, 20, 20, 20, 32, undefined]);
-		expect(chart().usual).toEqual(none(12));
-		await click(await button('Vendors of Software'));
-		await click(await button('Alpha Cloud'));
-		expect(title()).toBe('Alpha Cloud, USD');
-		expect(chart().usual).toEqual([...none(7), 20, 20, 20, 20, 20]);
-		expect(screen.getByRole('button', { name: 'Software' }).getAttribute('aria-pressed')).toBe(
-			'false',
-		);
-	});
-
-	test('a currency whose charges are gone gives way to the main one', async () => {
-		let items = INFRA;
-		const client = newClient();
-		mount({ client, spending: fakeSpending({ searchCashActivities: async () => ({ items }) }) });
-		await click(await button('EUR'));
-		items = INFRA.filter((operation) => operation.currency === 'USD');
-		await act(async () => {
-			await client.invalidateQueries();
-			// The client tells its readers on the next tick.
-			await new Promise((done) => setTimeout(done, 0));
-		});
-		expect(screen.queryByRole('group', { name: 'Currency' })).toBeNull();
-		expect(title()).toBe('Infra, USD');
-	});
-
-	test('the currency switch drops the chosen row', async () => {
-		mount();
-		await click(await button('Hosting'));
-		await click(await button('USD'));
-		expect(title()).toBe('Infra, USD');
-		expect(screen.getByRole('button', { name: 'Hosting' }).getAttribute('aria-pressed')).toBe(
-			'false',
-		);
-		await click(await button('EUR'));
-		expect(title()).toBe('Infra, EUR');
-	});
-
-	test('another category drops the chosen row', async () => {
-		// Food has a subcategory of the same name, so it has a row with the same key.
-		const items = {
-			infra: [charge('Old', 'software', '2026-05-01', '1')],
-			food: [charge('Old', 'apps', '2026-05-01', '2')],
-		};
-		mount({
-			spending: fakeSpending({
-				getCategories: async () => [...CATEGORIES, category('apps', 'Software', 'Food / Software')],
-				searchCashActivities: async ({ categoryIds }: CashActivitySearchRequest) => ({
-					items: items[categoryIds![0] as 'infra' | 'food'],
-				}),
-			}),
-		});
-		await table();
-		// Both are read once, so that no loading state stands between them later.
-		await choose('Food');
-		await table();
-		await choose('Infra');
-		await click(await button('Software'));
-		expect(title()).toBe('Software, USD');
-		await choose('Food');
-		expect(title()).toBe('Food, USD');
-		expect(screen.getByRole('button', { name: 'Software' }).getAttribute('aria-pressed')).toBe(
-			'false',
-		);
 	});
 });
 

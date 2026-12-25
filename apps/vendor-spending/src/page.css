@@ -64,13 +64,22 @@
 	padding: 0;
 }
 
+/* The mark hangs in the padding: what follows it, wrapped or not, starts under the name. */
 .vs-hint {
+	position: relative;
 	display: flex;
 	flex-wrap: wrap;
 	align-items: baseline;
 	column-gap: 0.75rem;
-	padding: 0.25rem 0;
+	padding: 0.25rem 0 0.25rem 1.5rem;
 	font-size: 0.875rem;
+}
+
+.vs-mark {
+	position: absolute;
+	top: 0.25rem;
+	left: 0;
+	width: 1rem;
 }
 
 /* One width, so that what follows the names starts on one line. */
@@ -100,6 +109,9 @@
 .vs-spike {
 	color: var(--warning);
 	font-weight: 700;
+}
+
+.vs-num .vs-spike {
 	margin-right: 0.125rem;
 }
 
@@ -142,8 +154,8 @@
 	font-variant-numeric: tabular-nums;
 }
 
-/* The host tints a row under the pointer and an opened one; the name, opaque, would stay as it was. */
-.vs-table tbody tr {
+/* The host tints a row under the pointer; the name, opaque, would stay as it was. */
+.vs-table tr {
 	background: transparent;
 }
 
@@ -170,7 +182,7 @@
 	width: 1.25rem;
 }
 
-.vs-expand,
+button.vs-expand,
 .vs-row {
 	border: 0;
 	padding: 0;
