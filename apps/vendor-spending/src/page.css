@@ -135,6 +135,12 @@
 	gap: 1rem;
 }
 
+/* The title names the chosen row: a long name wraps here too. */
+.vs-chart-head .vs-subtitle {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
 .vs-chart {
 	aspect-ratio: auto;
 	height: 15rem;
