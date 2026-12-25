@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { isBuiltin } from 'node:module';
 
 import {
 	type Charge,
@@ -101,11 +102,25 @@ describe('spending table', () => {
 	});
 
 	test('the entry for the browser needs neither Bun nor Node', async () => {
+		// Bun swaps a Node built-in for a stub that no longer names it, so the imports are collected.
+		const builtins: string[] = [];
 		const build = await Bun.build({
 			entrypoints: [`${import.meta.dir}/../src/spending.ts`],
 			target: 'browser',
+			plugins: [
+				{
+					name: 'imports of built-ins',
+					setup(builder) {
+						builder.onResolve({ filter: /.*/ }, ({ path }) => {
+							if (isBuiltin(path)) builtins.push(path);
+							return undefined;
+						});
+					},
+				},
+			],
 		});
 		expect(build.success).toBe(true);
+		expect(builtins).toEqual([]);
 		const bundle = await build.outputs[0]!.text();
 		expect(bundle).toContain('function spendingRows(');
 		expect(bundle).not.toContain('Bun.');
