@@ -204,7 +204,8 @@ describe('hintsFor', () => {
 			paid('Alpha Cloud', NOW, '10'),
 			paid('Gamma', '2026-11', '1'),
 			paid('Epsilon', NOW, '1', { day: '02' }),
-			paid('Zeta', NOW, '1', { day: '03' }),
+			// A payee's key goes before a text's: only the labels put Eta ahead of Zeta.
+			paid('', NOW, '1', { day: '03', payee: { id: 'p1', name: 'Zeta' } }),
 			paid('Eta', NOW, '1', { day: '03' }),
 		);
 		expect(told.map((hint) => [hint.kind, hint.label])).toEqual([
