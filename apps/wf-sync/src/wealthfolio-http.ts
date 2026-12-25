@@ -1,13 +1,13 @@
 /** Wealthfolio over its self-hosted REST API (/api/v1): the transport and the record formats. */
 
 import type { Entry, HeldEntry } from './book.ts';
+import { chargeOf, ORIGINAL_AMOUNT, ORIGINAL_CURRENCY, SPENDING_TAXONOMY } from './charge.ts';
 import { abs, type Dec, neg, sign } from './decimal.ts';
 import { HttpError, request } from './http.ts';
 import { arr, errorMessage, path, str } from './json.ts';
 import type { Logger } from './log.ts';
 import {
 	type AccountData,
-	type Money,
 	type QuoteMode,
 	type SpendingRule,
 	type TrackingMode,
@@ -75,37 +75,9 @@ const MAX_PAYEE_LENGTH = 200;
 const SEARCH_PAGE_SIZE = 500;
 const SEARCH_PAGES = 200;
 const CHARGE_PAGE_SIZE = 200;
-const SPENDING_TAXONOMY = 'spending_categories';
 
 const CASH_IN = new Set(['CREDIT', 'DEPOSIT', 'TRANSFER_IN', 'INTEREST', 'DIVIDEND']);
 const CASH_OUT = new Set(['WITHDRAWAL', 'TRANSFER_OUT', 'FEE', 'TAX']);
-
-// Records already in Wealthfolio hold these names: never rename them.
-const ORIGINAL_AMOUNT = 'operationAmount';
-const ORIGINAL_CURRENCY = 'operationCurrency';
-
-/** The amount in the currency of the operation, as toActivity stored it. */
-export function originalOf(activity: unknown): Money | undefined {
-	const amount = str(path(activity, 'metadata', ORIGINAL_AMOUNT));
-	const currency = str(path(activity, 'metadata', ORIGINAL_CURRENCY));
-	return amount === undefined || currency === undefined ? undefined : { amount, currency };
-}
-
-/** A row of the cash activity search as a charge. */
-export function chargeOf(item: unknown): Charge {
-	const assignment = arr(path(item, 'assignments')).find(
-		(a) => path(a, 'taxonomyId') === SPENDING_TAXONOMY,
-	);
-	return {
-		categoryId: str(path(assignment, 'categoryId')),
-		date: (str(path(item, 'activityDate')) ?? '').slice(0, 10),
-		charged: {
-			amount: abs(str(path(item, 'amount')) ?? '0'),
-			currency: str(path(item, 'currency')) ?? '?',
-		},
-		original: originalOf(item),
-	};
-}
 
 /** The signed amount by which a stored activity moves cash: only a POSTED one of these types does. */
 function cashEffect(activity: unknown): Dec {
