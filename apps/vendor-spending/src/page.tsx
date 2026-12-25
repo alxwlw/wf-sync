@@ -152,7 +152,9 @@ export function Page({ api, now = () => new Date() }: PageProps) {
 
 	const content = () => {
 		if (spending.data === false) {
-			return <p>Spending is turned off in Wealthfolio. Turn it on in Settings → Spending tracker.</p>;
+			return (
+				<p>Spending is turned off in Wealthfolio. Turn it on in Settings → Spending tracker.</p>
+			);
 		}
 		// The host reads again when the window gets the focus. A failure then leaves what is shown.
 		const failed = [spending, categories, operations].filter(
