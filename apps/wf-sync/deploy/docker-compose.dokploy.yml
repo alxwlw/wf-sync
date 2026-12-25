@@ -75,7 +75,7 @@ services:
       - wealthfolio-data:/data
 
   wf-sync:
-    image: ghcr.io/alxwlw/wf-sync:main@sha256:c06b353ba3151eb6273bc26c78dc7d9da8e2bcf1374f24224454608d061cd5fe
+    image: ghcr.io/alxwlw/wf-sync:main@sha256:b8bc60f8385ffceabc058f43bc87053d69bb64765c82c1b4a48755d866415ba9
     restart: unless-stopped
     logging: *logging
     depends_on: [wealthfolio]
