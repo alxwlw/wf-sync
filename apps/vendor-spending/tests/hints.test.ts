@@ -245,9 +245,9 @@ describe('hintsFor', () => {
 	});
 
 	test('the order of the operations does not change the hints', () => {
-		// Charges of one day that differ only in the row, or only in the currency.
-		const first = (currency: string, category: string) =>
-			paid('Delta AI', NOW, '4', { currency, category });
+		// Charges of one moment that differ only in the row, the currency or the amount.
+		const first = (currency: string, category: string, amount = '4') =>
+			paid('Delta AI', NOW, amount, { currency, category });
 		// Two payees of one name whose earlier charges are the same, and the last ones are not.
 		const twin = (id: string, last: string) =>
 			['2026-09', '2026-10', '2026-11', NOW].map((month) =>
@@ -257,6 +257,7 @@ describe('hintsFor', () => {
 			...old,
 			first('UAH', 'software'),
 			first('UAH', 'cloud'),
+			first('UAH', 'cloud', '5'),
 			first('USD', 'cloud'),
 			...twin('t1', '10'),
 			...twin('t2', '12'),
@@ -265,7 +266,7 @@ describe('hintsFor', () => {
 		expect(told).toMatchObject([
 			{ kind: 'spike', amount: '10' },
 			{ kind: 'spike', amount: '12' },
-			{ kind: 'new', label: 'Delta AI', row: 'Alpha Cloud', currency: 'UAH' },
+			{ kind: 'new', label: 'Delta AI', row: 'Alpha Cloud', currency: 'UAH', amount: '4' },
 		]);
 		expect(hints(...operations.toReversed())).toEqual(told);
 	});
