@@ -1,0 +1,8 @@
+// `spending.ts` is the entry for a browser: no Bun or Node types, no DOM, so a name of theirs
+// does not resolve. `tests/spending-table.test.ts` runs it.
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": { "lib": ["es2024"], "types": [] },
+	"include": [],
+	"files": ["src/spending.ts"]
+}

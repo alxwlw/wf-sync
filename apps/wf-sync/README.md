@@ -344,7 +344,7 @@ src/
   wealthfolio.ts    what wf-sync asks of Wealthfolio, in its own words
   wealthfolio-http.ts  the REST client and the record format
   charge.ts         a Wealthfolio record read as a charge
-  spending-table.ts the sums behind `report`: names by month, a row per currency
+  spending-table.ts the sums behind `report`: by month, a row per currency and name
   spending.ts       the two above as `@alxwlw/wf-sync/spending`, for a browser bundle
   pricing.ts        price rules and quote modes: stablecoins → the source's own → DefiLlama → tickers
   pricing-http.ts   DefiLlama and exchange tickers

@@ -18,3 +18,5 @@ tasks:
       - '.env.example'
       - 'config.example.yaml'
       - 'docker-compose.yml'
+      # tests/spending-table.test.ts compiles the browser entry with it.
+      - 'tsconfig.spending.json'
