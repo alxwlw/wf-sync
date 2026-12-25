@@ -206,6 +206,13 @@ test('a row of two opens into both, by total', () => {
 	// Delta AI starts in November, so October is not a month of its average.
 	expect(software.vendors.map((v) => v.average)).toEqual([30, 5.5]);
 	expect(software.total).toBe('41');
+
+	// A vendor charged only in the first shown month is in the row too.
+	const edge = model([paid('alpha', '2026-01-01', '1'), paid('delta', '2026-11-05', '2')]);
+	expect(row(edge, 'Software').vendors.map((v) => [v.label, v.total])).toEqual([
+		['Delta AI', '2'],
+		['Alpha Cloud', '1'],
+	]);
 });
 
 test('vendors of one total go by label, and namesakes by key', () => {
