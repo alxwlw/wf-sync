@@ -44,7 +44,7 @@ import every vendor would be new.
 
 1. The payee of the operation.
 2. Without a payee, the merchant text: the imported payee text, or else the note, without the ` [mcc NNNN]`
-   tag and without the comment after ` — ` that wf-sync adds.
+   tag and without the comment after `—` that wf-sync adds.
 3. When the loaded operations with the same text and a payee all have one payee, that payee is the vendor.
    Texts are compared without regard to case and repeated spaces.
 
