@@ -5,6 +5,7 @@ import { describe, expect, test } from 'bun:test';
 import { HoldingsSnapshot, type Position } from '../src/models.ts';
 import {
 	awaitingReview,
+	changedModes,
 	listedForManual,
 	manualQuotes,
 	newAssetMode,
@@ -391,5 +392,28 @@ describe('quote mode and quote terms', () => {
 		);
 
 		expect(quotes).toEqual([{ symbol: 'AAA', assetId: 'a', usd: 2 }]);
+	});
+
+	test('an asset stored in another mode is found by its id', () => {
+		const assets: Record<string, AssetState> = {
+			MOVED: market('moved'),
+			SAME: market('same'),
+			GONE: market('gone'),
+			NAMELESS: { id: 'nameless', mode: 'MANUAL' },
+		};
+
+		const found = changedModes(assets, [
+			{ id: 'same', symbol: 'SAME', mode: 'MARKET' },
+			{ id: 'moved', symbol: 'MOVED', mode: 'MANUAL' },
+			{ id: 'nameless', mode: 'MARKET' },
+		]);
+
+		expect(found).toEqual([
+			{ symbol: 'MOVED', asset: assets.MOVED!, mode: 'MANUAL' },
+			{ symbol: 'NAMELESS', asset: assets.NAMELESS!, mode: 'MARKET' },
+		]);
+		// The objects of the state themselves: the engine changes them in place.
+		expect(found[0]!.asset).toBe(assets.MOVED!);
+		expect(found[1]!.asset).toBe(assets.NAMELESS!);
 	});
 });

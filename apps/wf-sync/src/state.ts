@@ -12,7 +12,10 @@ import type { Dec } from './decimal.ts';
 export interface AssetState {
 	id: string;
 	mode: 'MARKET' | 'MANUAL';
-	/** Set when wf-sync created the asset; MARKET assets get a grace period before the quote audit. */
+	/**
+	 * When wf-sync created or first saw the asset, or found it put back on MARKET in Wealthfolio;
+	 * MARKET assets get a grace period from then before the quote audit.
+	 */
 	createdAt?: number;
 }
 

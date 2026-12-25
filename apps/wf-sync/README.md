@@ -171,7 +171,9 @@ To go back to an older image, with the Docker Compose setup above:
    returning the operation and for at least 120 days after the last such run; an operation that comes back
    later is not written a second time while its record is still in Wealthfolio, and leaves the balance as it
    is. wf-sync reads its records back and recalculates the balance from them only when Wealthfolio refuses a
-   record it already has, or when wf-sync has no saved balance for the account (a lost `state.json`, say).
+   record it already has, when wf-sync has no saved balance for the account (a lost `state.json`, say), or
+   when the last write is not known to have succeeded (it failed, its answer was lost, or wf-sync was
+   stopped in the middle of it).
    Whatever then differs from the source's balance, your own changes and deletions included, becomes an
    adjustment flagged _needs review_. Two cases differ for an operation whose record you deleted. After a
    lost `state.json` it is written again if the source still returns it. With `state.json` kept, if the
@@ -189,7 +191,12 @@ nothing and the asset keeps its last quote. An asset that had quotes and only we
 and logged.
 Symbols in `pricing.manual_symbols` are priced by wf-sync from the start (WBT is not on Yahoo). A symbol added
 to the list later is switched on the first run after a restart (the config is read at start), and market quotes
-of earlier days stay in its history. Taking a symbol off the list does not switch it back.
+of earlier days stay in its history. Taking a symbol off the list does not switch it back; you can switch it
+in Wealthfolio.
+A quote mode changed in the Wealthfolio interface takes effect on the next run. After a change to `MANUAL`
+wf-sync writes the price, and overwrites one you typed in if it knows a price for the coin. After a change to
+`MARKET` wf-sync writes it no more: its earlier quotes stay in the history, and an asset without a single
+quote becomes `MANUAL` again after 6 hours. A symbol in `pricing.manual_symbols` goes back to `MANUAL`.
 
 ### Monobank
 
