@@ -5,8 +5,7 @@
  * ends each note with mccTag(). Being rules, they can be seen and changed in Settings, and
  * a rule written by hand outranks them.
  *
- * Money moves (4829 transfers, 6010/6011 cash, 6012 banks, 6051 and 6538/6540 funding) stay
- * uncategorized: the code says nothing about what the money bought.
+ * Money moves (MONEY_MOVES) stay uncategorized: the code says nothing about what the money bought.
  */
 
 import type { SpendingRule } from '../models.ts';
@@ -52,6 +51,12 @@ const CODES: Record<string, string> = {
 	cat_other_expense: '5992 5993 5994 5995 5999 7277 8999',
 	cat_fees: '9222 9223 9311 9399 9402',
 };
+
+/** 4829 transfers, 6010/6011 cash, 6012 banks, 6051 and 6538/6540 funding. */
+const MONEY_MOVES = new Set([4829, 6010, 6011, 6012, 6051, 6538, 6540]);
+
+/** Whether the other side sold something, so that its name is a merchant's. */
+export const isPurchase = (mcc: number) => !MONEY_MOVES.has(mcc);
 
 export const mccTag = (mcc: number) => `[mcc ${mcc}]`;
 

@@ -131,6 +131,16 @@ describe('toActivity', () => {
 		expect(record.sourceGroupId).toBeUndefined();
 	});
 
+	test.each([
+		['the name the source gave', 'Corner Shop', 'Corner Shop'],
+		['no name', undefined, undefined],
+		['a blank name', '  ', undefined],
+		// Wealthfolio refuses a longer one, and the whole batch with it.
+		['a name of 201 characters', `${'я'.repeat(199)}🛒!`, `${'я'.repeat(199)}🛒`],
+	])('the payee: %s', (_, payee, sent) => {
+		expect(convert(operation('-5', { payee })).payee).toBe(sent);
+	});
+
 	test('the currency of the operation wins over the currency of the account', () => {
 		expect(convert(operation('5', { currency: 'EUR' })).currency).toBe('EUR');
 		expect(convert(operation('5', { currency: '' })).currency).toBe('UAH');

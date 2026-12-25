@@ -26,7 +26,7 @@ import {
 	type SpendingRule,
 } from '../models.ts';
 import { Connector } from './base.ts';
-import { MCC_RULES, mccTag } from './mcc.ts';
+import { isPurchase, MCC_RULES, mccTag } from './mcc.ts';
 
 const API = 'https://api.monobank.ua';
 const MIN_INTERVAL_MS = 61_000;
@@ -239,6 +239,8 @@ export class MonobankConnector extends Connector {
 			amount: fromUnits(it.amount, 2),
 			currency,
 			description: categories ? `${note} ${mccTag(it.mcc)}` : note,
+			// A move of money has a person or a bank there, or the words of the bank itself.
+			payee: !isOwnTransfer && isPurchase(it.mcc) ? it.description : undefined,
 			balanceAfter: fromUnits(it.balance - acc.creditLimit, 2),
 			transfer: isOwnTransfer
 				? { group: pairGroup ?? `monobank:${Math.floor(it.time / 60)}:${Math.abs(it.amount)}` }
