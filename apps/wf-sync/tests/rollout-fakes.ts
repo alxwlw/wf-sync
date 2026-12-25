@@ -1,8 +1,10 @@
 /**
  * Runs deploy/dokploy-rollout.sh in a sandbox of `@alxwlw/stand`: `op`, `docker`, `curl`, `tailscale` and
- * `sleep` are fakes first on PATH. A fake answers the calls the rollout is expected to make; any other call is
- * refused and fails the test, and never starts the real program. The script and the compose are copies, laid out
- * as in the checkout: `checkout/apps/wf-sync/{deploy,node_modules,package.json}`.
+ * `sleep` are fakes first on PATH. A fake answers the calls the rollout is expected to make, never starts the real
+ * program, and refuses any other call, which fails the test. The stand's fakes answer more than that, so each is
+ * narrowed here. Of a Dokploy request `curl` looks at the method, the address, `-o`, the place of the URL and the
+ * body, not at the other flags and the headers. The script and the compose are copies, laid out as in the checkout:
+ * `checkout/apps/wf-sync/{deploy,node_modules,package.json}`.
  * `jq` and `date` are not faked: the stand logs their arguments and runs the real ones, so that a secret passed
  * to `jq` shows, and so does the moment the rollout reads the clock.
  * The fake `sleep` takes any call and only logs it, so no case waits.
@@ -112,6 +114,17 @@ const NODE: TailscalePeer = {
 	Tags: ['tag:apps'],
 	Online: true,
 };
+/**
+ * What a rollout over an existing app asks Dokploy: method, endpoint and query. `mounts.create` and `mounts.update`
+ * are routes of this file.
+ */
+const DOKPLOY_CALLS: [method: 'GET' | 'POST', endpoint: string, query?: string][] = [
+	['GET', 'project.all'],
+	['GET', 'compose.one', '?composeId=c1'],
+	['POST', 'compose.update'],
+	['POST', 'compose.saveEnvironment'],
+	['POST', 'compose.deploy'],
+];
 const AUTH_STATUS = 'https://wealthfolio.tailnet.example/api/v1/auth/status';
 /**
  * What the image from before the `env` command answers to it: it loads the config before it looks at the
@@ -119,13 +132,48 @@ const AUTH_STATUS = 'https://wealthfolio.tailnet.example/api/v1/auth/status';
  */
 const OLD_IMAGE_ANSWER = 'Environment variable WF_PASSWORD is not set';
 
-/** The stand's `op` leaves its stdin alone; the real one may read it. */
-function fakeOpReadingStdin(s: Stand, fields: Record<string, string>): void {
+/** Puts `guard` in front of a fake of the stand: a call that it lets through reaches the fake as it came. */
+function narrow(s: Stand, name: string, guard: string): void {
+	renameSync(join(s.bin, name), join(s.bin, `${name}.stand`));
+	s.stub(name, `${guard}\nexec "$D/bin/${name}.stand" "$@"`, { quiet: true });
+}
+
+/** `op` reads a field of the item of the rollout and nothing else. */
+function fakeItem(s: Stand, fields: Record<string, string>): void {
 	const refs = Object.entries(fields).map(([name, value]) => [`${OP_ITEM}/${name}`, value]);
 	fakeOp(s, { refs: Object.fromEntries(refs) });
-	// A loop that feeds itself through stdin loses its lines here.
-	renameSync(join(s.bin, 'op'), join(s.bin, 'op.stand'));
-	s.stub('op', 'cat >/dev/null; exec "$D/bin/op.stand" "$@"', { quiet: true });
+	// The real `op` may read its stdin, the stand's does not: a loop fed through stdin loses its lines here.
+	narrow(
+		s,
+		'op',
+		`[ $# = 2 ] && [ "$1" = read ] && [[ $2 == ${sq(`${OP_ITEM}/`)}* ]] || exit 2
+cat >/dev/null`,
+	);
+}
+
+/** `tailscale status --json` and no other call. */
+function fakeTailnet(s: Stand): void {
+	fakeTailscale(s, { peers: [NODE] });
+	narrow(s, 'tailscale', `[ "$*" = 'status --json' ] || exit 99`);
+}
+
+/**
+ * A request to Dokploy has its answer written to a file (`-o`) and its URL last; a POST has a JSON object as its
+ * body, on stdin, and a GET has none. Any other shape is refused.
+ */
+function strictly(s: Stand, route: CurlRoute): CurlRoute {
+	const jq = sq(s.real('jq'));
+	const body = route.match.startsWith('POST ')
+		? `[[ " $ALL " == *' --data-binary @- '* ]] && ${jq} -es 'length == 1 and (.[0] | type) == "object"' <<<"$req" >/dev/null 2>&1`
+		: `[[ " $ALL " != *' --data-binary '* ]]`;
+	return {
+		match: route.match,
+		run: `if [[ " $ALL" == *' -o '?*" $url" ]] && ${body}; then
+${route.run}
+else
+${UNEXPECTED_ROUTE}
+fi`,
+	};
 }
 
 /** `mounts.create` and `mounts.update`: the stand's Dokploy knows no mounts. */
@@ -160,6 +208,18 @@ fi`,
 	];
 }
 
+/** The routes of the stand's Dokploy that answer `DOKPLOY_CALLS`, on the panel's own address. */
+function dokployRoutes(dokploy: DokployFake): CurlRoute[] {
+	return DOKPLOY_CALLS.map(([method, endpoint, query = '']) => {
+		const stands = `${method} */api/${endpoint}`;
+		const route = dokploy.routes.find((r) => r.match.split('?')[0] === stands);
+		if (!route) throw new Error(`the stand's Dokploy has no route ${stands}`);
+		// A bare `?` in a bash pattern is any character.
+		const match = `${method} ${DOKPLOY_URL}/api/${endpoint}${query.replace('?', '\\?')}`;
+		return { match, run: route.run };
+	});
+}
+
 /** Dokploy with the app of the rollout, and Wealthfolio behind its node. */
 function fakeApis(s: Stand, options: RolloutOptions): { dokploy: DokployFake; curl: CurlFake } {
 	const app = { name: 'wealthfolio', composeId: 'c1' };
@@ -187,22 +247,14 @@ function fakeApis(s: Stand, options: RolloutOptions): { dokploy: DokployFake; cu
 ${UNEXPECTED_ROUTE}
 fi`,
 	};
-	// The app exists: a request that creates, deletes, stops or starts one is refused. The others answer
-	// on the panel's own address and for this app only.
-	const known = dokploy.routes
-		.filter((route) => !/\.(create|delete|stop|start)$/.test(route.match))
-		.map((route) => ({
-			...route,
-			match: route.match
-				.replace('*/api/', `${DOKPLOY_URL}/api/`)
-				.replace('composeId=*', `composeId=${app.composeId}`),
-		}));
-	const curl = fakeCurl(s, [
+	const dokployCalls = [
 		...(options.deploy ? [] : [stopHere]),
 		...mountRoutes(s, options.deploy),
-		authStatus,
-		...known,
-	]);
+		...dokployRoutes(dokploy),
+	];
+	const curl = fakeCurl(s, [authStatus, ...dokployCalls.map((route) => strictly(s, route))]);
+	// The stand's `curl` answers `--version` before any route.
+	narrow(s, 'curl', `[ "$1" != --version ] || exit 2`);
 	return { dokploy, curl };
 }
 
@@ -226,6 +278,11 @@ function fakeSyncDocker(
 		list.map((item) => sq(String(item))).join(' ');
 	// The number of words of a call, where the pattern alone would let a `*` take several.
 	const arity = (count: number): string => `[ $# = ${count} ] || exit 99`;
+	// The word that a `*` stands for: not empty and without blanks.
+	const word = (position: number, pattern: string): string =>
+		`[[ \${${position}} =~ ^${pattern}$ ]] || exit 99`;
+	const imageAt = (position: number): string =>
+		word(position, 'ghcr\\.io/alxwlw/wf-sync:[^[:space:]]+');
 	const running = `[ -f "$D/container/startedAt" ] || { printf 'docker fake: no container before a deploy\\n' >&2; exit 99; }`;
 	// Sets `n`, how often the call was made before, and `i`, the entry of `list` that answers it.
 	const next = (counter: string): string => `n=0
@@ -239,14 +296,20 @@ i=$((n < \${#list[@]} ? n : \${#list[@]} - 1))`;
 		.map(([name, value]) => `export ${name}=${sq(value)}`)
 		.join('\n');
 	fakeDocker(s, {
-		[`run --rm -i --network none ${image} env -c /dev/stdin`]: options.oldImage
-			? `printf '%s\\n' ${sq(OLD_IMAGE_ANSWER)} >&2; exit 1`
-			: `${arity(9)}
-exec ${bun} ${sq(join(APP, 'src', 'cli.ts'))} env -c /dev/stdin`,
+		[`run --rm -i --network none ${image} env -c /dev/stdin`]: `${arity(9)}
+${imageAt(6)}
+${
+	options.oldImage
+		? `printf '%s\\n' ${sq(OLD_IMAGE_ANSWER)} >&2; exit 1`
+		: `exec ${bun} ${sq(join(APP, 'src', 'cli.ts'))} env -c /dev/stdin`
+}`,
 		[`run --rm -i --entrypoint bun ${image} -e *Bun.password.hash*`]: `${arity(8)}
+${imageAt(6)}
 cat >/dev/null
 printf '%s\\n' '$argon2id$fake'`,
-		[`image inspect -f {{if .Config.Healthcheck}}yes{{end}} ${image}`]: `printf '%s\\n' ${options.noHealthcheck ? "''" : 'yes'}`,
+		[`image inspect -f {{if .Config.Healthcheck}}yes{{end}} ${image}`]: `${arity(5)}
+${imageAt(5)}
+printf '%s\\n' ${options.noHealthcheck ? "''" : 'yes'}`,
 		[`ps -qf ${project} -f label=com.docker.compose.service=wf-sync`]: deploy?.missing
 			? ':'
 			: `printf '%s\\n' ${SYNC_CONTAINER}`,
@@ -266,6 +329,7 @@ printf 0 >"$D/container/statusCalls"
 printf '%s\\n' ${SYNC_CONTAINER}`,
 		[`logs --tail 20 ${SYNC_CONTAINER}`]: `echo 'a line of the sync log'`,
 		[`exec ${SYNC_CONTAINER} bun src/cli.ts status --since *`]: `${arity(7)}
+${word(7, '[^[:space:]]+')}
 ${running}
 list=(${passes})
 ${afterRestart}
@@ -296,8 +360,8 @@ export function rolloutOn(
 		writeFileSync(configPath, options.config);
 
 		const fields = { ...FIELDS, ...options.fields };
-		fakeOpReadingStdin(s, fields);
-		fakeTailscale(s, { peers: [NODE] });
+		fakeItem(s, fields);
+		fakeTailnet(s);
 		const { dokploy, curl } = fakeApis(s, options);
 		fakeSyncDocker(s, options, configPath, fields);
 		s.passThrough('jq', 'date');
