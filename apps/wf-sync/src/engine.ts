@@ -370,8 +370,8 @@ export class SyncEngine {
 			await this.writeEntries(accountId, a, plan.entries);
 		} catch (e) {
 			if (!(e instanceof AlreadyRecorded)) throw e;
-			// Wealthfolio has some of these already: the answer to an earlier write or the state was
-			// lost, or an operation came back after its id was dropped. A second refusal is an error.
+			// Wealthfolio has some of these already: an operation came back after its id was dropped, or
+			// the state file is older than the records (put back from a copy). A second refusal is an error.
 			plan = settle(await this.restoreBook(accountId, a, known, now), a, now);
 			await this.writeEntries(accountId, a, plan.entries);
 		}

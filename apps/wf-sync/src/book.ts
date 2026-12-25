@@ -15,7 +15,7 @@ export interface Book {
 	balance: Dec;
 	/** Operation id → unix seconds of the last pass in which the source returned it. */
 	ids: Record<string, number>;
-	/** Number of the next adjustment. A retry after a failed pass gets the same one. */
+	/** Number of the next adjustment. It stays the same after a write that stored nothing. */
 	nextAdjustment: number;
 	/** A write was started and its success never saved: Wealthfolio may hold more than the book. */
 	unconfirmed?: true;
@@ -91,8 +91,8 @@ export function settle(
 	if (target !== undefined) {
 		const drift = sub(target, balance);
 		if (cmp(abs(drift), '0.005') > 0) {
-			// The number moves with the book, which is kept only after a successful write. A retry after
-			// a failed pass gets the same id, so Wealthfolio refuses an adjustment it already has.
+			// The number moves with the book, which is kept only after a successful write. After a failed
+			// one the records are read back first, and the number goes past those Wealthfolio holds.
 			entries.push({ kind: 'adjustment', id: `adj-${nextAdjustment}`, time: now, amount: drift });
 			nextAdjustment++;
 			balance = target;

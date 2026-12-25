@@ -172,8 +172,8 @@ To go back to an older image, with the Docker Compose setup above:
    later is not written a second time while its record is still in Wealthfolio, and leaves the balance as it
    is. wf-sync reads its records back and recalculates the balance from them only when Wealthfolio refuses a
    record it already has, when wf-sync has no saved balance for the account (a lost `state.json`, say), or
-   when the end of the last write is not confirmed (its answer was lost, or wf-sync was stopped in the
-   middle of it).
+   when the last write is not known to have succeeded (it failed, its answer was lost, or wf-sync was
+   stopped in the middle of it).
    Whatever then differs from the source's balance, your own changes and deletions included, becomes an
    adjustment flagged _needs review_. Two cases differ for an operation whose record you deleted. After a
    lost `state.json` it is written again if the source still returns it. With `state.json` kept, if the

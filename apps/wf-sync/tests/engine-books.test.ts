@@ -119,7 +119,7 @@ describe('the balance in Wealthfolio', () => {
 		]);
 		expect(retried.activities).toBe(2);
 		expect(book('grown')?.balance).toBe('820');
-		// The refused batch wrote nothing, so only the adjustment that was written is announced.
+		// The records read back hold the first adjustment, so only the new one is announced.
 		expect(said()).toEqual([
 			'grown: 4 record(s) already in Wealthfolio, balance recalculated from them',
 			'grown: balance drift -10 UAH, adding an adjustment for review',
