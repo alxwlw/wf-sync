@@ -494,6 +494,19 @@ describe('prices in a pass', () => {
 		expect(reads()).toBe(0);
 	});
 
+	test('an asset that is gone from Wealthfolio is not written under its old id', async () => {
+		known('XYZ', HOUR);
+		wf.coins.length = 0;
+
+		await pass(account('Wallet', { symbol: 'XYZ', quantity: '4', priceUsd: 5 }));
+
+		expect(coin('XYZ').id).not.toBe('id-XYZ');
+		expect(state.assets.XYZ!.id).toBe(coin('XYZ').id);
+		expect(wf.snapshots[0]!.positions).toEqual([
+			{ assetId: coin('XYZ').id, symbol: 'XYZ', quantity: '4' },
+		]);
+	});
+
 	test('assets that could not be read once are read again', async () => {
 		known('XYZ', HOUR);
 		coin('XYZ').mode = 'MANUAL';
