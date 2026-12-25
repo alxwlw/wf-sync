@@ -8,4 +8,12 @@
 		'github>alxwlw/stack//renovate/automerge.json5#v1',
 		'github>alxwlw/stack//renovate/night.json5#v1',
 	],
+	packageRules: [
+		{
+			description: 'The canon preset turns the whole @alxwlw scope off. These two packages are not moved by `stack sync`, so Renovate updates them; the library handles the keys of a rollout, so a person merges it',
+			matchPackageNames: ['@alxwlw/dokploy', '@alxwlw/stand'],
+			enabled: true,
+			automerge: false,
+		},
+	],
 }
