@@ -239,8 +239,12 @@ export class MonobankConnector extends Connector {
 			amount: fromUnits(it.amount, 2),
 			currency,
 			description: categories ? `${note} ${mccTag(it.mcc)}` : note,
-			// A move of money has a person or a bank there, or the words of the bank itself.
-			payee: !isOwnTransfer && isPurchase(it.mcc) ? it.description : undefined,
+			// Cash and banks have no name. Whoever sent a transfer stays out, or the people who pay you
+			// would mix with the people you pay.
+			payee:
+				!isOwnTransfer && (isPurchase(it.mcc) || (it.mcc === TRANSFER_MCC && it.amount < 0))
+					? it.description
+					: undefined,
 			balanceAfter: fromUnits(it.balance - acc.creditLimit, 2),
 			transfer: isOwnTransfer
 				? { group: pairGroup ?? `monobank:${Math.floor(it.time / 60)}:${Math.abs(it.amount)}` }

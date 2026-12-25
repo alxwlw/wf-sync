@@ -222,18 +222,24 @@ quote becomes `MANUAL` again after 6 hours. A symbol in `pricing.manual_symbols`
   that changed inside the history window can cause one false adjustment; delete it.
 - The API allows one request a minute: the first import takes a minute per 31 days of history per card,
   later runs one request per card. `history_days` is read by the first import only.
-- **Categories.** Each note ends with `[mcc 5411]`, because Wealthfolio's rules read notes and nothing else.
+- **Categories.** Each note ends with `[mcc 5411]`, where Wealthfolio's rules can read the code.
   wf-sync adds its cards to the spending reports (`Insights` → `Spending`) once, and seeds one rule per
   category in `Settings` → `Spending tracker` → `Rules`. They sit below the priority a rule written by hand
   starts from, so yours wins. A card you take out stays out, and a rule you edit stays edited until the table
   in `connectors/mcc.ts` changes. Transfers, cash and other money moves stay `Uncategorized`: the code says
   nothing about what the money bought. `categories: false` turns all of it off.
-- **Payees.** A purchase carries the merchant's name, and Wealthfolio 3.14 or later makes a payee of it: that
-  is what its recurring payments and top payees are built on. Transfers, cash and other money moves carry
-  none, so people you send money to don't become payees. Operations imported before have no payee: accept
-  the ones Wealthfolio suggests in `Settings` → `Spending tracker` → `Payees`, or set a payee in a rule. A
-  subscription charged in another currency needs `Amount varies` on, or a move of the rate looks like a new
-  price.
+- **Payees.** A purchase carries the merchant's name, and a transfer sent out the name of whoever got it, as
+  the bank writes it: for some transfers that is a card mask, and where the bank writes a general text,
+  different people become one payee. Wealthfolio 3.14 or later makes a payee of the name: that is what its
+  recurring payments and top payees are built on, and people you send money to appear among its payees. Cash,
+  other money moves, incoming transfers and the transfers recognized as your own carry none. A subscription
+  charged in another currency needs `Amount varies` on, or a move of the rate looks like a new price.
+- **Sorting `Uncategorized`.** Needs Wealthfolio 3.14. In `Activities` → `Spending` pick the status
+  `Uncategorized`, choose a category for a transfer, and press `Create a rule` in the message that follows:
+  the next transfers to the same payee get the category by themselves, and a category you chose by hand stays.
+  Operations imported by an earlier wf-sync, or into Wealthfolio before 3.14, have no payee: accept the ones
+  Wealthfolio suggests in `Settings` → `Spending tracker` → `Payees` (it suggests none for a card mask), or set
+  a payee in a rule.
 - **Spending per vendor.** Add a top-level category with a subcategory per vendor, and a rule on each name.
   Wealthfolio shows a subcategory's sum for any period, but a trend and the change against the prior period
   only for the top level. `wf-sync report <category>` prints the rest: a vendor per row, a month per column, in
