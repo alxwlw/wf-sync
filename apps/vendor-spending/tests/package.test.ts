@@ -25,11 +25,26 @@ const root = join(import.meta.dir, '..');
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
 const manifest = JSON.parse(read('manifest.json')) as {
 	version: string;
+	sdkVersion: string;
 	main: string;
 	contributes: { routes: { id: string }[] };
 	permissions: { category: string; functions: string[]; purpose: string }[];
 };
-const packageVersion = (JSON.parse(read('package.json')) as { version: string }).version;
+const { version: packageVersion, devDependencies } = JSON.parse(read('package.json')) as {
+	version: string;
+	devDependencies: Record<string, string>;
+};
+
+// What Wealthfolio 3.14.1 ships, from its pnpm-lock.yaml at v3.14.1. When Wealthfolio is upgraded,
+// take the new versions from the lockfile of its tag and change them by hand here, in package.json
+// and in `sdkVersion` of the manifest; Renovate leaves them alone (renovate.json5).
+const HOST_VERSIONS = {
+	'@tanstack/react-query': '5.106.1',
+	'@wealthfolio/addon-sdk': '3.14.1',
+	'@wealthfolio/ui': '3.14.1',
+	react: '19.3.1',
+	'react-dom': '19.3.1',
+};
 
 // What Wealthfolio 3.14.1 gives an addon at runtime.
 const HOST_MODULES = new Set([
@@ -91,6 +106,25 @@ describe('the built addon', () => {
 
 	test('the manifest and the package have one version', () => {
 		expect(manifest.version).toBe(packageVersion);
+	});
+
+	test('the modules of the host have the versions Wealthfolio ships', () => {
+		const declared = Object.keys(HOST_VERSIONS).map((name) => [name, devDependencies[name]]);
+		expect(Object.fromEntries(declared)).toEqual(HOST_VERSIONS);
+	});
+
+	test('the manifest names the version of the SDK and the UI kit', () => {
+		expect([devDependencies['@wealthfolio/addon-sdk'], devDependencies['@wealthfolio/ui']]).toEqual(
+			[manifest.sdkVersion, manifest.sdkVersion],
+		);
+	});
+
+	test('the types of React are not ahead of the React of the host', () => {
+		const line = (version: string) => version.split('.').slice(0, 2).join('.');
+		expect([
+			line(devDependencies['@types/react']!),
+			line(devDependencies['@types/react-dom']!),
+		]).toEqual([line(HOST_VERSIONS.react), line(HOST_VERSIONS['react-dom'])]);
 	});
 
 	test('the addon asks only to read', () => {
