@@ -1,13 +1,22 @@
 /** The built addon, as Wealthfolio installs it: `moon run vendor-spending:test` builds `dist/` first. */
 
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+	copyFileSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import type { AddonContext } from '@wealthfolio/addon-sdk';
 import { strFromU8, unzipSync } from 'fflate';
 
+import { onlyOwnModules } from '../scripts/only-own-modules.ts';
 import { archiveOf } from '../scripts/pack.ts';
 import enable from '../src/addon.tsx';
 
@@ -21,9 +30,29 @@ const manifest = JSON.parse(read('manifest.json')) as {
 };
 const packageVersion = (JSON.parse(read('package.json')) as { version: string }).version;
 
-// What Wealthfolio gives an addon at runtime.
-const HOST_MODULE =
-	/^(@tanstack\/react-query|@wealthfolio\/addon-sdk(\/.+)?|@wealthfolio\/ui(\/chart)?|date-fns|lucide-react|react|react\/jsx-runtime|react\/jsx-dev-runtime|react-dom|react-dom\/client|recharts)$/;
+// What Wealthfolio 3.14.1 gives an addon at runtime.
+const HOST_MODULES = new Set([
+	'@tanstack/react-query',
+	'@wealthfolio/addon-sdk',
+	'@wealthfolio/addon-sdk/goal-progress',
+	'@wealthfolio/addon-sdk/host-api',
+	'@wealthfolio/addon-sdk/host-dependencies',
+	'@wealthfolio/addon-sdk/manifest',
+	'@wealthfolio/addon-sdk/permissions',
+	'@wealthfolio/addon-sdk/query-keys',
+	'@wealthfolio/addon-sdk/types',
+	'@wealthfolio/addon-sdk/utils',
+	'@wealthfolio/ui',
+	'@wealthfolio/ui/chart',
+	'date-fns',
+	'lucide-react',
+	'react',
+	'react-dom',
+	'react-dom/client',
+	'react/jsx-dev-runtime',
+	'react/jsx-runtime',
+	'recharts',
+]);
 
 describe('the built addon', () => {
 	test('the bundle imports only what the host provides', () => {
@@ -33,7 +62,7 @@ describe('the built addon', () => {
 		// A bundled React would leave nothing to check.
 		expect(imports).toContain('react');
 		expect(imports).toContain('@tanstack/react-query');
-		expect(imports.filter((path) => !HOST_MODULE.test(path))).toEqual([]);
+		expect(imports.filter((path) => !HOST_MODULES.has(path))).toEqual([]);
 	});
 
 	test('the archive holds the manifest and its main file, and no source maps', () => {
@@ -69,11 +98,43 @@ describe('the built addon', () => {
 	});
 });
 
+describe('the build guard', () => {
+	const check = (...moduleIds: string[]) => {
+		const hook = onlyOwnModules().generateBundle as (
+			this: { error: (message: string) => never },
+			options: unknown,
+			bundle: unknown,
+		) => void;
+		hook.call(
+			{
+				error: (message) => {
+					throw new Error(message);
+				},
+			},
+			{},
+			{ 'addon.js': { type: 'chunk', moduleIds }, 'page.css': { type: 'asset' } },
+		);
+	};
+	const own = ['/repo/apps/vendor-spending/src/addon.tsx', '/repo/apps/wf-sync/src/spending.ts'];
+
+	test('passes a bundle of the addon and wf-sync sources', () => {
+		expect(() => check(...own)).not.toThrow();
+	});
+
+	test('names every package module in the bundle', () => {
+		const react = '/repo/node_modules/.pnpm/react@19.3.1/node_modules/react/jsx-runtime.js';
+		const dom = '/repo/node_modules/.pnpm/react-dom@19.3.1/node_modules/react-dom/client.js';
+		expect(() => check(own[0]!, react, dom)).toThrow(
+			`packages in the bundle, not in \`external\`:\n${react}\n${dom}`,
+		);
+	});
+});
+
 describe('the archive', () => {
 	const temp = mkdtempSync(join(tmpdir(), 'vendor-spending-'));
 	afterAll(() => rmSync(temp, { recursive: true, force: true }));
 	for (const [path, text] of [
-		['manifest.json', '{"version":"1.0.0"}'],
+		['manifest.json', '{"id":"sample","version":"1.0.0"}'],
 		['README.md', 'readme'],
 		['notes.md', 'not packed'],
 		['dist/addon.js', 'export default 1;'],
@@ -88,7 +149,7 @@ describe('the archive', () => {
 	test('holds the manifest, the README and the build, without source maps and archives', () => {
 		const files = unzipSync(archiveOf(temp));
 		expect(Object.entries(files).map(([path, content]) => [path, strFromU8(content)])).toEqual([
-			['manifest.json', '{"version":"1.0.0"}'],
+			['manifest.json', '{"id":"sample","version":"1.0.0"}'],
 			['README.md', 'readme'],
 			['dist/addon.js', 'export default 1;'],
 			['dist/assets/page.css', '.vs-page {}'],
@@ -102,16 +163,15 @@ describe('the archive', () => {
 	});
 
 	test('the script writes the zip of its own project, from any directory', () => {
-		const zip = join(root, `dist/vendor-spending-${manifest.version}.zip`);
-		const built = readFileSync(zip);
-		rmSync(zip);
-		try {
-			const run = Bun.spawnSync([process.execPath, join(root, 'scripts/pack.ts')], { cwd: temp });
-			expect(run.exitCode).toBe(0);
-			expect([...readFileSync(zip)]).toEqual([...archiveOf(root)]);
-		} finally {
-			writeFileSync(zip, built);
-		}
+		// A copy of the script in the temporary project: the real dist/ is left alone.
+		mkdirSync(join(temp, 'scripts'));
+		copyFileSync(join(root, 'scripts/pack.ts'), join(temp, 'scripts/pack.ts'));
+		symlinkSync(join(root, 'node_modules'), join(temp, 'node_modules'));
+		const run = Bun.spawnSync([process.execPath, join(temp, 'scripts/pack.ts')], {
+			cwd: join(temp, 'dist'),
+		});
+		expect(run.exitCode).toBe(0);
+		expect([...readFileSync(join(temp, 'dist/sample-1.0.0.zip'))]).toEqual([...archiveOf(temp)]);
 	});
 
 	test('is the same for the same code, whatever the clock says', () => {

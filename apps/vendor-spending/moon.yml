@@ -19,6 +19,8 @@ tasks:
       - 'tsconfig.json'
       - 'package.json'
       - '/apps/wf-sync/src/**/*'
+      # its `exports` map resolves the import
+      - '/apps/wf-sync/package.json'
       - '/pnpm-lock.yaml'
     outputs:
       - 'dist'
@@ -27,11 +29,13 @@ tasks:
       - 'vite.config.ts'
       - 'scripts/**/*'
       - '/apps/wf-sync/src/**/*'
+      - '/apps/wf-sync/package.json'
   typecheck:
     inputs:
       - 'vite.config.ts'
       - 'scripts/**/*'
       - '/apps/wf-sync/src/**/*'
+      - '/apps/wf-sync/package.json'
   test:
     # tests/package.test.ts reads the built dist/.
     deps:
@@ -41,3 +45,4 @@ tasks:
       - 'vite.config.ts'
       - 'scripts/**/*'
       - '/apps/wf-sync/src/**/*'
+      - '/apps/wf-sync/package.json'

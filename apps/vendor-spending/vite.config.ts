@@ -1,6 +1,8 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
+import { onlyOwnModules } from './scripts/only-own-modules.ts';
+
 // The modules Wealthfolio gives an addon at runtime: none of them may be in the bundle.
 const hostProvided = [
 	'@tanstack/react-query',
@@ -26,7 +28,7 @@ const hostProvided = [
 ];
 
 export default defineConfig({
-	plugins: [react()],
+	plugins: [react(), onlyOwnModules()],
 	define: { 'process.env.NODE_ENV': JSON.stringify('production') },
 	build: {
 		target: ['chrome107', 'edge107', 'firefox104', 'safari16'],
