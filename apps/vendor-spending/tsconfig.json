@@ -1,0 +1,9 @@
+{
+	"extends": "../../node_modules/@alxwlw/tsconfig/react.json",
+	"compilerOptions": {
+		"types": ["bun", "vite/client"],
+		"noEmit": true,
+		"allowImportingTsExtensions": true
+	},
+	"include": ["src", "tests", "scripts", "vite.config.ts"]
+}

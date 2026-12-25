@@ -1,0 +1,27 @@
+{
+	"name": "@alxwlw/vendor-spending",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"description": "Wealthfolio addon: spending of a category by vendor and month",
+	"devDependencies": {
+		"@alxwlw/tsconfig": "catalog:dev",
+		"@alxwlw/wf-sync": "workspace:*",
+		"@happy-dom/global-registrator": "21.0.4",
+		"@tanstack/react-query": "5.106.1",
+		"@testing-library/dom": "10.4.2",
+		"@testing-library/react": "16.3.3",
+		"@types/bun": "catalog:dev",
+		"@types/react": "19.3.4",
+		"@types/react-dom": "19.3.0",
+		"@vitejs/plugin-react": "6.3.1",
+		"@wealthfolio/addon-sdk": "3.14.1",
+		"@wealthfolio/ui": "3.14.1",
+		"fflate": "0.8.4",
+		"happy-dom": "21.0.4",
+		"react": "19.3.1",
+		"react-dom": "19.3.1",
+		"typescript": "catalog:dev",
+		"vite": "8.4.5"
+	}
+}

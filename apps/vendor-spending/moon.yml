@@ -1,0 +1,43 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+
+language: 'typescript'
+
+dependsOn:
+  - 'wf-sync'
+
+# The addon compiles the calculation of wf-sync from source, so its sources are inputs of every task that
+# compiles or runs the addon.
+tasks:
+  build:
+    script: 'bun run --bun vite build && bun scripts/pack.ts'
+    inputs:
+      - '@group(sources)'
+      - 'manifest.json'
+      - 'README*.md'
+      - 'vite.config.ts'
+      - 'scripts/**/*'
+      - 'tsconfig.json'
+      - 'package.json'
+      - '/apps/wf-sync/src/**/*'
+      - '/pnpm-lock.yaml'
+    outputs:
+      - 'dist'
+  lint:
+    inputs:
+      - 'vite.config.ts'
+      - 'scripts/**/*'
+      - '/apps/wf-sync/src/**/*'
+  typecheck:
+    inputs:
+      - 'vite.config.ts'
+      - 'scripts/**/*'
+      - '/apps/wf-sync/src/**/*'
+  test:
+    # tests/package.test.ts reads the built dist/.
+    deps:
+      - '~:build'
+    inputs:
+      - 'manifest.json'
+      - 'vite.config.ts'
+      - 'scripts/**/*'
+      - '/apps/wf-sync/src/**/*'
