@@ -93,6 +93,8 @@ export interface RolloutOptions {
 	app?: 'missing';
 	/** The tailnet has no node of the sidecar; the deploy adds it. A key is minted then. */
 	node?: false;
+	/** With `node: false`: the deploy adds no node either. */
+	unregistered?: true;
 	/** config.yaml is stored already, with this text, as the mount `m1`. */
 	mount?: string;
 	/** `mounts.create` and `mounts.update` answer HTTP 500. */
@@ -320,7 +322,9 @@ function fakeApis(s: Stand, options: RolloutOptions): { dokploy: DokployFake; cu
 					deployments: [],
 				},
 		onDeploy:
-			options.node === false ? `printf '%s' ${sq(status)} >"$D/tailscale/status.json"` : undefined,
+			options.node === false && !options.unregistered
+				? `printf '%s' ${sq(status)} >"$D/tailscale/status.json"`
+				: undefined,
 	});
 	const stopHere: CurlRoute = {
 		match: `POST ${DOKPLOY_URL}/api/compose.deploy`,

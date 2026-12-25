@@ -215,8 +215,7 @@ for _ in $(seq 1 100); do
 	sleep 3
 done
 [ -n "$ui_up" ] || die "no answer on $origin/api/v1/auth/status after 5 minutes; see the logs of the wealthfolio and tailscale containers of $slug"
-node=$(tailscale status --json | jq -r --arg n "$TS_NODE.$suffix." '[.Peer[]? | select(.DNSName == $n)] | first // empty | "\(.ID) tags=\(.Tags // [] | join(","))"')
-echo "  node $TS_NODE.$suffix: ${node:-not in tailscale status}"
+ts_find_node
 
 sync_container=$(docker ps -qf "label=com.docker.compose.project=$slug" -f 'label=com.docker.compose.service=wf-sync')
 [ -n "$sync_container" ] || die 'the wf-sync container is not running'
@@ -289,5 +288,6 @@ esac
 
 echo
 echo "Wealthfolio: $origin  (password: $OP_ITEM/WF_PASSWORD)"
-echo "Node: $TS_NODE.$suffix ${node:+($node)}"
+# Whether the node is online at this very moment is left out.
+echo "Node: $TS_NODE.$suffix ${node:+(${node% online=*})}"
 echo "App: $slug, volumes: ${slug}_wealthfolio-data, ${slug}_wf-sync-data, ${slug}_tailscale"

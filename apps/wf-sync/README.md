@@ -75,11 +75,12 @@ without the package, or with another version than `package.json` names. Nothing 
    (the default is in `deploy/dokploy-rollout.sh`).
 2. Write `~/.config/wf-sync/config.yaml` from `config.example.yaml`. It holds no secrets, only `${NAME}`. Keep the
    connectors you use, and add a field to the 1Password item for each `${NAME}` left, named as the variable.
-3. Run `apps/wf-sync/deploy/dokploy-rollout.sh --check`, from any folder: it reads only and prints the
-   `config.yaml` and compose diffs and each env name as new, changed, same or removed; on a panel without the app
-   it also prints what `--apply` would create. Then `dokploy-rollout.sh --apply` finds or creates the app, replaces
-   its env and config, deploys, waits for the node and for a finished sync pass. A new app beside a `wealthfolio`
-   node left from an earlier installation is refused: delete that node in the Tailscale admin console first.
+3. In `apps/wf-sync`, run `deploy/dokploy-rollout.sh --check`: it reads only and prints the `config.yaml` and
+   compose diffs and each env name as new, changed, same or removed; on a panel without the app it also prints
+   what `--apply` would create. Then `deploy/dokploy-rollout.sh --apply` finds or creates the app, replaces its env
+   and config, deploys, waits for the node and for a finished sync pass. The script itself does not depend on the
+   current folder. A new app beside a `wealthfolio` node left from an earlier installation is refused: delete that
+   node in the Tailscale admin console first.
    It asks `wf-sync status` in the container about the pass, for up to 30 minutes (`WF_PASS_WAIT_MINUTES`), and
    restarts the container once if it kept running with the old `config.yaml` or if its first pass broke off. It
    stops at once when the daemon does not stay up. It ends with the `status` output: a failed connector fails the

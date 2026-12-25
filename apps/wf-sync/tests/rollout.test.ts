@@ -125,6 +125,31 @@ describe('dokploy-rollout.sh', () => {
 		);
 	});
 
+	test('--check over what --apply stored finds nothing to change but the password hash', () => {
+		const applied = rollout('--apply', { config: NEWEX, fields: KEYS });
+		// The real hash has a new salt on every run; the fake one is constant, so the stored one is made another.
+		const env = applied.stored.env.replace("$argon2id$fake'", "$argon2id$earlier'");
+		expect(env).not.toBe(applied.stored.env);
+		const run = rollout('--check', {
+			config: NEWEX,
+			fields: KEYS,
+			stored: { ...applied.stored, env },
+		});
+		expect(run.output.split('\n').filter((line) => line.startsWith('  env '))).toEqual([
+			'  env WF_PASSWORD (same)',
+			'  env WF_SECRET_KEY (same)',
+			'  env WF_AUTH_PASSWORD_HASH (changed)',
+			'  env WF_CORS_ALLOW_ORIGINS (same)',
+			'  env TZ (same)',
+			'  env NEWEX_API_KEY (same)',
+			'  env NEWEX_SECRET (same)',
+			'  env TS_AUTHKEY (same)',
+		]);
+		expect(run.output).toContain(
+			'vs the rendered apps/wf-sync/deploy/docker-compose.dokploy.yml (+)\n\nCheck done, nothing written',
+		);
+	});
+
 	test('a config without references gives the sync no variables', () => {
 		const run = rollout('--apply', {
 			config: 'wealthfolio:\n  url: http://wealthfolio:8088\n',
@@ -328,6 +353,9 @@ describe('the first pass', () => {
 		expect(callsOf(run, 'docker restart')).toEqual([]);
 		expect(polls(run)).toEqual(['count', 'status']);
 		expect(run.output).toContain('wf-sync: waiting for the first pass, up to 30 minute(s)\n');
+		expect(run.output).toContain('\nNode: wealthfolio.tailnet.example (n1 tags=tag:apps)\n');
+		// The library looks the node up before the first write and again after the deploy.
+		expect(run.output.split('Tailnet: looking up the node wealthfolio\n')).toHaveLength(3);
 		// The clock that says which config.yaml a container read is taken between the write and the deploy.
 		const at = (end: string) => run.calls.findIndex((call) => call.endsWith(end));
 		const written = run.calls.indexOf('date +%s');
@@ -497,11 +525,20 @@ describe('an empty panel', () => {
 		expect(run.stored.env.trimEnd().split('\n').at(-1)).toBe(`TS_AUTHKEY='${TAILSCALE.key}'`);
 		const minted = run.calls.indexOf('POST https://api.tailscale.com/api/v2/tailnet/-/keys');
 		expect(minted).toBeGreaterThan(-1);
+		expect(run.curl.body('v2/tailnet/-/keys')?.capabilities?.devices.create.tags).toEqual([
+			'tag:apps',
+		]);
 		expect(run.calls.indexOf(`POST ${DOKPLOY_URL}/api/project.create`)).toBeGreaterThan(minted);
 		const seen = `${run.output}\n${run.calls.join('\n')}`;
 		for (const secret of [TAILSCALE.key, TAILSCALE.secret, TAILSCALE.token]) {
 			expect(seen).not.toContain(secret);
 		}
+	});
+
+	test('a node that is not there after the deploy is no error', () => {
+		const run = rollout('--apply', { ...empty, unregistered: true, deploy: { passes: ['ok'] } });
+		expect(run.code).toBe(0);
+		expect(run.output).toContain('\nNode: wealthfolio.tailnet.example \n');
 	});
 
 	test.each(['--check', '--apply'] as const)('%s: a new app beside a node of its name', (mode) => {
