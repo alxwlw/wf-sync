@@ -220,6 +220,12 @@ quote becomes `MANUAL` again after 6 hours. A symbol in `pricing.manual_symbols`
   from, so yours wins. A card you take out stays out, and a rule you edit stays edited until the table in
   `connectors/mcc.ts` changes. Transfers, cash and other money moves stay `Uncategorized`: the code says
   nothing about what the money bought. `categories: false` turns all of it off.
+- **Payees.** A purchase carries the merchant's name, and Wealthfolio 3.14 or later makes a payee of it: that
+  is what its recurring payments and top payees are built on. Transfers, cash and other money moves carry
+  none, so people you send money to don't become payees. Operations imported before have no payee: accept
+  the ones Wealthfolio suggests in `Settings` → `Spending` → `Payees`, or set a payee in a rule. A
+  subscription charged in another currency needs `Amount varies` on, or a move of the rate looks like a new
+  price.
 - **Spending per vendor.** Add a top-level category with a subcategory per vendor, and a rule on each name.
   Wealthfolio shows a subcategory's sum for any period, but a trend and the change against the prior period
   only for the top level. `wf-sync report <category>` prints the rest: a vendor per row, a month per column, in
@@ -283,7 +289,8 @@ write.
 On an operation, `transfer: { group }` marks a move between your own accounts: both legs carry the same
 group, and without it the record counts as spending or income. `original: { amount, currency }` is the
 amount in the currency of the operation: `wf-sync report` shows it when that currency differs from the
-currency of the account, and what left the account otherwise. `metadata` is kept with the record; wf-sync
+currency of the account, and what left the account otherwise. `payee` is the name of the other party, when
+the source has it apart from the description. `metadata` is kept with the record; wf-sync
 does not read it, except two names that belong to `original`: do not use `operationAmount` and
 `operationCurrency` for anything else.
 

@@ -55,6 +55,7 @@ export interface NewWfActivity {
 	amount: string;
 	currency: string;
 	notes?: string;
+	payee?: string | undefined;
 	metadata?: string;
 	needsReview?: boolean;
 	sourceSystem: string;
@@ -67,6 +68,9 @@ export interface NewWfActivity {
 const PROVIDER = 'WF_SYNC';
 // The server refuses a duplicate with a text only: it has no code of its own.
 const DUPLICATE = /duplicate|unique constraint|idempotency/i;
+
+/** Wealthfolio refuses a longer name, and the whole batch with it. In characters, not UTF-16 units. */
+const MAX_PAYEE_LENGTH = 200;
 
 const SEARCH_PAGE_SIZE = 500;
 const SEARCH_PAGES = 200;
@@ -112,6 +116,11 @@ function cashEffect(activity: unknown): Dec {
 	return CASH_OUT.has(type) ? neg(amount) : '0';
 }
 
+const payeeName = (name: string | undefined) =>
+	Array.from((name ?? '').trim())
+		.slice(0, MAX_PAYEE_LENGTH)
+		.join('') || undefined;
+
 /**
  * A book entry as a Wealthfolio activity. Only some Wealthfolio types move cash (ADJUSTMENT does
  * not), so an opening balance or an adjustment is:
@@ -152,6 +161,7 @@ export function toActivity(accountId: string, account: AccountRef, entry: Entry)
 			amount: abs(t.amount),
 			currency: t.currency || account.currency,
 			notes: t.description || undefined,
+			payee: payeeName(t.payee),
 			metadata: metadata ? JSON.stringify(metadata) : undefined,
 			sourceGroupId: t.transfer?.group,
 		};

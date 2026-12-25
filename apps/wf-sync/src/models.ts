@@ -77,6 +77,11 @@ export interface CashTransaction {
 	amount: Dec;
 	currency: string;
 	description?: string;
+	/**
+	 * Who was paid or who paid, when the source names them apart from the description. From 3.14
+	 * Wealthfolio finds the payee by this name or creates it; earlier versions ignore it.
+	 */
+	payee?: string | undefined;
 	/** Own-funds balance right after this operation, if the source reports it. */
 	balanceAfter?: Dec;
 	/**
