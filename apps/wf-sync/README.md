@@ -216,14 +216,14 @@ quote becomes `MANUAL` again after 6 hours. A symbol in `pricing.manual_symbols`
   later runs one request per card. `history_days` is read by the first import only.
 - **Categories.** Each note ends with `[mcc 5411]`, because Wealthfolio's rules read notes and nothing else.
   wf-sync adds its cards to the spending reports (`Insights` → `Spending`) once, and seeds one rule per
-  category in `Settings` → `Spending` → `Rules`. They sit below the priority a rule written by hand starts
-  from, so yours wins. A card you take out stays out, and a rule you edit stays edited until the table in
-  `connectors/mcc.ts` changes. Transfers, cash and other money moves stay `Uncategorized`: the code says
+  category in `Settings` → `Spending tracker` → `Rules`. They sit below the priority a rule written by hand
+  starts from, so yours wins. A card you take out stays out, and a rule you edit stays edited until the table
+  in `connectors/mcc.ts` changes. Transfers, cash and other money moves stay `Uncategorized`: the code says
   nothing about what the money bought. `categories: false` turns all of it off.
 - **Payees.** A purchase carries the merchant's name, and Wealthfolio 3.14 or later makes a payee of it: that
   is what its recurring payments and top payees are built on. Transfers, cash and other money moves carry
   none, so people you send money to don't become payees. Operations imported before have no payee: accept
-  the ones Wealthfolio suggests in `Settings` → `Spending` → `Payees`, or set a payee in a rule. A
+  the ones Wealthfolio suggests in `Settings` → `Spending tracker` → `Payees`, or set a payee in a rule. A
   subscription charged in another currency needs `Amount varies` on, or a move of the rate looks like a new
   price.
 - **Spending per vendor.** Add a top-level category with a subcategory per vendor, and a rule on each name.

@@ -56,7 +56,9 @@ in the month its payee first arrives.
 
 ## Build
 
-You need a checkout of this repository, [pnpm](https://pnpm.io) and the Bun version of `.prototools`.
+You need a checkout of this repository and the tools pinned in `.prototools`: `node`, `pnpm`, `bun` and
+`moon`, which runs the build. With [proto](https://moonrepo.dev/proto) installed, `proto install` in the
+repository root installs them all.
 
 ```bash
 pnpm install
@@ -90,6 +92,8 @@ network access and no secrets.
 ## Limits
 
 - Amounts are shown even when balances are hidden in Wealthfolio: the setting does not reach an addon.
+- Only the accounts that participate in spending are read (`Settings` → `Spending tracker` →
+  `Spending accounts`): a charge from any other account is not shown.
 - Refunds are not subtracted: only withdrawals are read.
 - A transaction split between categories counts whole, in the row named after the top category. It does so in
   every top category that one of its parts belongs to.
