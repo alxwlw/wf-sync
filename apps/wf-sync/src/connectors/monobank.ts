@@ -239,8 +239,8 @@ export class MonobankConnector extends Connector {
 			amount: fromUnits(it.amount, 2),
 			currency,
 			description: categories ? `${note} ${mccTag(it.mcc)}` : note,
-			// Cash and banks have no name, and an incoming transfer is income. A transfer sent out names
-			// whoever got it, as the bank writes it.
+			// Cash and banks have no name. Whoever sent a transfer stays out, or the people who pay you
+			// would mix with the people you pay.
 			payee:
 				!isOwnTransfer && (isPurchase(it.mcc) || (it.mcc === TRANSFER_MCC && it.amount < 0))
 					? it.description
