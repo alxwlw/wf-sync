@@ -150,6 +150,13 @@ describe('dokploy-rollout.sh', () => {
 		);
 	});
 
+	test('--check compares config.yaml with the stored one', () => {
+		const same = rollout('--check', { config: BASE, mount: BASE });
+		expect(same.output).toContain('vs the config file (+)\n\nCompose: stored in Dokploy (-)');
+		const other = rollout('--check', { config: BASE, mount: 'old: config\n' });
+		expect(other.output).toContain('\n-old: config\n+wealthfolio:\n');
+	});
+
 	test('a config without references gives the sync no variables', () => {
 		const run = rollout('--apply', {
 			config: 'wealthfolio:\n  url: http://wealthfolio:8088\n',

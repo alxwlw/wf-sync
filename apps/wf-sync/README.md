@@ -66,7 +66,8 @@ branch and `dirty` before the diff), so run it from an up-to-date `main`.
 
 Before the first rollout, and after every `git pull`, run `pnpm install --frozen-lockfile` in the root of the
 checkout: the deploy procedure comes from the npm package `@alxwlw/dokploy` in `node_modules`. The script refuses
-without the package, or with another version than `package.json` names. Nothing is downloaded during a rollout.
+without the package, or with another version than `package.json` names. The script never downloads the
+package itself.
 
 1. In Dokploy, create an API key. Where `op` can write, run `deploy/op-init.sh`: it creates the 1Password
    item with a generated password and encryption key. **Without `WF_SECRET_KEY` neither the database nor

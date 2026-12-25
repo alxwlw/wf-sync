@@ -9,8 +9,8 @@
 #            https://$TS_NODE.<tailnet>.ts.net, the only way in (no port on the host), and for a finished sync pass.
 # The procedure of Dokploy, 1Password and Tailscale comes from the bash library of the npm package @alxwlw/dokploy
 # in ../node_modules (its header says how it works). Without the package, or with another version than
-# ../package.json names, the script refuses before anything is asked; nothing is downloaded during a run. Its own
-# are the names that wf-sync gets, config.yaml and the wait for the first pass.
+# ../package.json names, the script refuses before anything is asked; it never downloads the package itself. Its
+# own are the names that wf-sync gets, config.yaml and the wait for the first pass.
 # The pass is what `wf-sync status` in the wf-sync container says about it, asked every 5 seconds for up to
 # WF_PASS_WAIT_MINUTES (default 30); no log is read for it. The container is restarted once first, when it runs
 # since before config.yaml was written (it read the old one), or when its first pass broke off (it began before
