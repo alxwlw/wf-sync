@@ -124,6 +124,8 @@ describe('the build guard', () => {
 	test('names every package module in the bundle', () => {
 		const react = '/repo/node_modules/.pnpm/react@19.3.1/node_modules/react/jsx-runtime.js';
 		const dom = '/repo/node_modules/.pnpm/react-dom@19.3.1/node_modules/react-dom/client.js';
+		// One module is enough.
+		expect(() => check(own[0]!, react)).toThrow(react);
 		expect(() => check(own[0]!, react, dom)).toThrow(
 			`packages in the bundle, not in \`external\`:\n${react}\n${dom}`,
 		);
