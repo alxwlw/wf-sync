@@ -88,7 +88,7 @@ describe('the states of the page', () => {
 		});
 		expect(
 			await screen.findByText(
-				'Spending is turned off in Wealthfolio. Turn it on in Settings → Spending.',
+				'Spending is turned off in Wealthfolio. Turn it on in Settings → Spending tracker.',
 			),
 		).toBeDefined();
 		expect(screen.queryByRole('combobox')).toBeNull();
