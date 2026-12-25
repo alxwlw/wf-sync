@@ -64,6 +64,10 @@ to Wealthfolio over the compose network. No port is published on the host; wf-sy
 `deploy/dokploy-rollout.sh` deploys the compose of the checkout it runs from (it prints that checkout's commit,
 branch and `dirty` before the diff), so run it from an up-to-date `main`.
 
+Before the first rollout, and after every `git pull`, run `pnpm install --frozen-lockfile` in the root of the
+checkout: the deploy procedure comes from the npm package `@alxwlw/dokploy` in `node_modules`. The script refuses
+without the package, or with another version than `package.json` names. Nothing is downloaded during a rollout.
+
 1. In Dokploy, create an API key. Where `op` can write, run `deploy/op-init.sh`: it creates the 1Password
    item with a generated password and encryption key. **Without `WF_SECRET_KEY` neither the database nor
    its backups can be opened.** The host also needs read access to the secret of a Tailscale OAuth client,
@@ -71,9 +75,11 @@ branch and `dirty` before the diff), so run it from an up-to-date `main`.
    (the default is in `deploy/dokploy-rollout.sh`).
 2. Write `~/.config/wf-sync/config.yaml` from `config.example.yaml`. It holds no secrets, only `${NAME}`. Keep the
    connectors you use, and add a field to the 1Password item for each `${NAME}` left, named as the variable.
-3. From `apps/wf-sync/deploy`, run `dokploy-rollout.sh --check`: it reads only and prints the compose and
-   `config.yaml` diffs and each env name as new, changed, same or removed. Then `dokploy-rollout.sh --apply`
-   finds or creates the app, replaces its env and config, deploys, waits for the node and for a finished sync pass.
+3. Run `apps/wf-sync/deploy/dokploy-rollout.sh --check`, from any folder: it reads only and prints the
+   `config.yaml` and compose diffs and each env name as new, changed, same or removed; on a panel without the app
+   it also prints what `--apply` would create. Then `dokploy-rollout.sh --apply` finds or creates the app, replaces
+   its env and config, deploys, waits for the node and for a finished sync pass. A new app beside a `wealthfolio`
+   node left from an earlier installation is refused: delete that node in the Tailscale admin console first.
    It asks `wf-sync status` in the container about the pass, for up to 30 minutes (`WF_PASS_WAIT_MINUTES`), and
    restarts the container once if it kept running with the old `config.yaml` or if its first pass broke off. It
    stops at once when the daemon does not stay up. It ends with the `status` output: a failed connector fails the

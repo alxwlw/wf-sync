@@ -2,9 +2,19 @@
 
 import { useStand } from '@alxwlw/stand';
 import { describe, expect, test } from 'bun:test';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { parse } from 'yaml';
 
-import { type Deploy, FIELDS, type RolloutRun, rolloutOn, STORED_ENV } from './rollout-fakes.ts';
+import {
+	type Deploy,
+	DOKPLOY_URL,
+	FIELDS,
+	type RolloutRun,
+	rolloutOn,
+	STORED_ENV,
+	TAILSCALE,
+} from './rollout-fakes.ts';
 
 const rollout = rolloutOn(useStand('wfsync-rollout'));
 
@@ -25,6 +35,21 @@ const NEWEX = `${BASE}connectors:
 const KEYS = { NEWEX_API_KEY: 'test-newex-key', NEWEX_SECRET: 'test-newex-secret' };
 
 const UNTOUCHED = { composeFile: '', env: STORED_ENV };
+
+const INSTALL = 'run pnpm install --frozen-lockfile in the root of the checkout';
+
+/** The version of the library that the package names. */
+const NAMED_VERSION: string = JSON.parse(
+	readFileSync(join(import.meta.dir, '..', 'package.json'), 'utf8'),
+).devDependencies['@alxwlw/dokploy'];
+
+/** The requests to Dokploy, `METHOD endpoint`, in order. */
+function dokployRequests(run: RolloutRun): string[] {
+	return run.curl
+		.requests()
+		.filter((request) => request.includes(`${DOKPLOY_URL}/api/`))
+		.map((request) => request.replace(`${DOKPLOY_URL}/api/`, '').replace(/\?.*$/, ''));
+}
 
 /** The environment that the deployed compose gives the sync. */
 function syncEnvironment(run: RolloutRun): Record<string, string> {
@@ -95,7 +120,9 @@ describe('dokploy-rollout.sh', () => {
 			stored: applied.stored,
 		});
 		expect(run.code).toBe(0);
-		expect(run.output).toContain('vs the copy to upload (+)\n\nconfig.yaml: stored in Dokploy');
+		expect(run.output).toContain(
+			'vs the rendered apps/wf-sync/deploy/docker-compose.dokploy.yml (+)\n\nCheck done, nothing written',
+		);
 	});
 
 	test('a config without references gives the sync no variables', () => {
@@ -401,5 +428,159 @@ describe('the first pass', () => {
 		expect(run.code).toBe(1);
 		expect(run.output).toContain('rollout: the wf-sync container is not running');
 		expect(callsOf(run, 'docker exec')).toEqual([]);
+	});
+});
+
+describe('the library of the rollout', () => {
+	test.each(['--check', '--apply'] as const)('%s: the library is not installed', (mode) => {
+		const run = rollout(mode, { config: BASE, installed: null });
+		expect(run.code).toBe(1);
+		expect(run.output).toBe(`rollout: @alxwlw/dokploy is not installed: ${INSTALL}\n`);
+		expect(run.calls).toEqual([]);
+	});
+
+	test.each(['--check', '--apply'] as const)(
+		'%s: another version of the library is installed',
+		(mode) => {
+			const run = rollout(mode, { config: BASE, installed: '0.0.9' });
+			expect(run.code).toBe(1);
+			expect(run.output).toContain(
+				`rollout: @alxwlw/dokploy 0.0.9 is installed, package.json names ${NAMED_VERSION}: ${INSTALL}\n`,
+			);
+			for (const program of ['op', 'docker', 'curl', 'tailscale']) {
+				expect(called(run, program)).toBe(false);
+			}
+		},
+	);
+
+	test('no warning about the name of the compose', () => {
+		const run = rollout('--apply', { config: BASE });
+		expect(run.output).toContain('wf-sync/wealthfolio exists (wf-sync-test)');
+		expect(run.output).not.toContain('warning:');
+	});
+});
+
+describe('an empty panel', () => {
+	const empty = { config: BASE, app: 'missing', node: false } as const;
+
+	test('--check of an empty panel', () => {
+		const run = rollout('--check', empty);
+		expect(run.code).toBe(0);
+		expect(run.output).toContain('  would create project wf-sync\n');
+		expect(run.output).toContain(
+			'  would create app wf-sync/wealthfolio (appName base wf-sync, Dokploy appends a suffix)\n',
+		);
+		const config = run.output.indexOf('config.yaml: stored in Dokploy (-)');
+		const compose = run.output.indexOf('Compose: stored in Dokploy (-)');
+		expect(config).toBeGreaterThan(-1);
+		expect(compose).toBeGreaterThan(config);
+		expect(run.output.slice(config, compose)).toContain('\n+wealthfolio:\n');
+		expect(run.curl.requests().filter((request) => request.includes(DOKPLOY_URL))).toEqual([
+			`GET ${DOKPLOY_URL}/api/project.all`,
+		]);
+	});
+
+	test('--apply on an empty panel', () => {
+		const run = rollout('--apply', { ...empty, deploy: { passes: ['ok'] } });
+		expect(run.code).toBe(0);
+		expect(run.curl.body('project.create')).toEqual({
+			name: 'wf-sync',
+			description: 'Wealthfolio and wf-sync',
+		});
+		expect(run.curl.body('compose.create')).toEqual({
+			name: 'wealthfolio',
+			appName: 'wf-sync',
+			description: 'Wealthfolio and wf-sync',
+			environmentId: 'e1',
+			composeType: 'docker-compose',
+		});
+		expect(run.stored.env.trimEnd().split('\n').at(-1)).toBe(`TS_AUTHKEY='${TAILSCALE.key}'`);
+		const minted = run.calls.indexOf('POST https://api.tailscale.com/api/v2/tailnet/-/keys');
+		expect(minted).toBeGreaterThan(-1);
+		expect(run.calls.indexOf(`POST ${DOKPLOY_URL}/api/project.create`)).toBeGreaterThan(minted);
+		const seen = `${run.output}\n${run.calls.join('\n')}`;
+		for (const secret of [TAILSCALE.key, TAILSCALE.secret, TAILSCALE.token]) {
+			expect(seen).not.toContain(secret);
+		}
+	});
+
+	test.each(['--check', '--apply'] as const)('%s: a new app beside a node of its name', (mode) => {
+		const run = rollout(mode, { config: BASE, app: 'missing' });
+		expect(run.code).toBe(1);
+		expect(run.output).toContain(
+			'the tailnet already has a device wealthfolio.tailnet.example and the app is new',
+		);
+		expect(run.curl.requests().filter((request) => request.startsWith('POST '))).toEqual([]);
+	});
+});
+
+describe('what reaches Dokploy', () => {
+	const finished: Deploy = { passes: ['ok'] };
+
+	test('the order of the writes', () => {
+		const run = rollout('--apply', { config: BASE, deploy: finished });
+		expect(run.code).toBe(0);
+		expect(dokployRequests(run)).toEqual([
+			'GET project.all',
+			'GET compose.one',
+			'POST compose.update',
+			'POST compose.saveEnvironment',
+			'GET compose.one',
+			'POST mounts.create',
+			'POST compose.deploy',
+			'GET compose.one',
+		]);
+	});
+
+	test('a stored config.yaml is updated', () => {
+		const run = rollout('--apply', { config: BASE, mount: 'old: config\n', deploy: finished });
+		expect(run.code).toBe(0);
+		expect(run.curl.body('mounts.update')).toEqual({ mountId: 'm1', content: BASE });
+		expect(run.curl.count('mounts.create')).toBe(0);
+	});
+
+	test.each([
+		['created', 'mounts.create', undefined],
+		['updated', 'mounts.update', 'old: config\n'],
+	])('a long Cyrillic line of config.yaml is %s as it is', (_case, endpoint, mount) => {
+		// The space makes the letters start at an odd byte: byte 4096 falls inside one of them.
+		const config = `${BASE}# ${'ф'.repeat(5000)}\n`;
+		const run = rollout('--apply', { config, mount });
+		expect(run.curl.body(endpoint)?.content).toBe(config);
+	});
+
+	test.each([undefined, 'old: config\n'])(
+		'a refused config.yaml stops the rollout (stored: %p)',
+		(mount) => {
+			const run = rollout('--apply', {
+				config: BASE,
+				mount,
+				configRefused: true,
+				deploy: finished,
+			});
+			expect(run.code).toBe(1);
+			const endpoint = mount === undefined ? 'mounts.create' : 'mounts.update';
+			expect(run.output.trimEnd().split('\n').at(-1)).toBe(
+				`rollout: Dokploy ${endpoint}: HTTP 500 boom`,
+			);
+			expect(run.curl.count('compose.deploy')).toBe(0);
+		},
+	);
+
+	test.each([
+		['a successful --apply', '--apply', { config: BASE, deploy: finished }, 0],
+		['a refused deploy', '--apply', { config: BASE }, 1],
+		['--check', '--check', { config: BASE }, 0],
+		['a minted key', '--apply', { config: BASE, node: false, deploy: finished }, 0],
+	] as const)('the keys leave the disk after %s', (_case, mode, options, code) => {
+		const run = rollout(mode, options);
+		expect(run.code).toBe(code);
+		expect(readdirSync(run.tmpDir).filter((name) => name.startsWith('tmp.'))).toEqual([]);
+		const configs = run.curl.configs();
+		expect(configs.length).toBeGreaterThan(0);
+		for (const { path, mode: fileMode, dirMode } of configs) {
+			expect(existsSync(path)).toBe(false);
+			expect([fileMode, dirMode]).toEqual(['600', '700']);
+		}
 	});
 });
