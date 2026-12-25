@@ -50,9 +50,9 @@ import every vendor would be new.
 
 An operation with neither goes by the name of its row.
 
-Wealthfolio 3.14 has payees, and wf-sync sends the merchant's name of a card purchase as one. Operations
-imported before have none; rule 3 joins them with the new ones of the same text, so a vendor does not look new
-in the month its payee first arrives.
+Wealthfolio 3.14 has payees, and wf-sync sends as one the merchant's name of a card purchase and the name of
+whoever got a transfer. Operations imported before have none; rule 3 joins them with the new ones of the same
+text, so a vendor does not look new in the month its payee first arrives.
 
 ## Build
 

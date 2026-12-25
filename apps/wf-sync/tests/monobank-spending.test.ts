@@ -29,7 +29,7 @@ const card = (id: string, balance: number, digits: string): MonoAccount => ({
 	currencyCode: 980,
 	maskedPan: [`537541******${digits}`],
 });
-const CARDS = [card('first', 792200, '1111'), card('second', 50000, '2222')];
+const CARDS = [card('first', 802200, '1111'), card('second', 50000, '2222')];
 
 const item = (
 	id: string,
@@ -61,7 +61,12 @@ const STATEMENTS: Record<string, MonoStatementItem[]> = {
 		item('local', '2028-01-11T10:00:00Z', 'Hosting', 5734, -101000, -100000, 980, 882200),
 		item('jar', '2028-01-12T10:00:00Z', 'На банку «Trip»', 5734, -30000, -30000, 980, 852200),
 		item('out', '2028-01-13T10:00:00Z', 'Переказ на картку', 4829, -50000, -50000, 980, 802200),
-		item('person', '2028-01-14T10:00:00Z', 'Одержувач', 4829, -10000, -10000, 980, 792200),
+		{
+			...item('person', '2028-01-14T10:00:00Z', 'Одержувач', 4829, -10000, -10000, 980, 792200),
+			comment: 'Дякую',
+		},
+		item('cash', '2028-01-15T10:00:00Z', 'Банкомат', 6011, -10000, -10000, 980, 782200),
+		item('sender', '2028-01-15T11:00:00Z', 'Відправник', 4829, 20000, 20000, 980, 802200),
 	],
 	second: [item('in', '2028-01-13T10:00:01Z', 'З картки', 4829, 50000, 50000, 980, 50000)],
 };
@@ -129,16 +134,18 @@ describe('monobank statement to spending report', () => {
 		expect(stored('jar')).toEqual(['TRANSFER_OUT', expect.stringMatching(/^monobank:\d+:30000$/)]);
 	});
 
-	test('a purchase names its merchant, a move of money names nobody', () => {
+	test('a purchase names its merchant, a transfer names whoever got it', () => {
 		const payees = wf.db.activities
 			.filter((x) => x.sourceRecordId !== 'opening')
 			.map((x) => [x.sourceRecordId, x.payee]);
-		expect(Object.fromEntries(payees)).toEqual({
+		expect(Object.fromEntries(payees)).toStrictEqual({
 			foreign: 'Software',
 			local: 'Hosting',
 			jar: undefined,
 			out: undefined,
-			person: undefined,
+			person: 'Одержувач',
+			cash: undefined,
+			sender: undefined,
 			in: undefined,
 		});
 	});
