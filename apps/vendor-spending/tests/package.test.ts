@@ -19,6 +19,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { onlyOwnModules } from '../scripts/only-own-modules.ts';
 import { archiveOf } from '../scripts/pack.ts';
 import enable from '../src/addon.tsx';
+import viteConfig from '../vite.config.ts';
 
 const root = join(import.meta.dir, '..');
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
@@ -72,6 +73,20 @@ describe('the built addon', () => {
 		expect(strFromU8(files['manifest.json']!)).toBe(read('manifest.json'));
 		expect(strFromU8(files[manifest.main]!)).toBe(read(manifest.main));
 		expect(Object.keys(files).filter((path) => /\.(map|zip)$/.test(path))).toEqual([]);
+	});
+
+	// Wealthfolio installs every stylesheet of the archive; without it the page has no look of its own.
+	test('the archive holds the stylesheet of the page', () => {
+		const files = unzipSync(
+			new Uint8Array(readFileSync(join(root, `dist/vendor-spending-${manifest.version}.zip`))),
+		);
+		const sheets = Object.entries(files).filter(([path]) => /^dist\/.+\.css$/.test(path));
+		expect(sheets.map(([, content]) => strFromU8(content).includes('.vs-table'))).toEqual([true]);
+	});
+
+	test('the build runs the guard of its bundle', () => {
+		const plugins = (viteConfig.plugins ?? []).flat() as { name?: string }[];
+		expect(plugins.map((plugin) => plugin.name)).toContain('only-own-modules');
 	});
 
 	test('the manifest and the package have one version', () => {
