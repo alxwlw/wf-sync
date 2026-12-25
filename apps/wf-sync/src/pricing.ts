@@ -13,11 +13,12 @@ import { type Dec, fromFixed, isZero, toFixed, toNumber } from './decimal.ts';
 import { HoldingsSnapshot, type Position, type QuoteMode } from './models.ts';
 import type { AssetState } from './state.ts';
 import { isUsdStable } from './symbols.ts';
+import type { StoredAsset } from './wealthfolio.ts';
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 
-/** A new MARKET asset gets this long to receive its first market quote. */
+/** A MARKET asset, new or just put back on market data, gets this long to receive its first market quote. */
 export const FIRST_QUOTE_WAIT_MS = 6 * HOUR_MS;
 /** A market quote older than this is reported. The asset stays with Wealthfolio: a provider outage is not a reason to switch. */
 const STALE_QUOTE_MS = 4 * DAY_MS;
@@ -83,6 +84,21 @@ export function listedForManual(
 	return Object.entries(assets).filter(
 		([symbol, a]) => a.mode === 'MARKET' && isListedManual(symbol, rules),
 	);
+}
+
+/**
+ * Assets Wealthfolio keeps in another quote mode than the state says, each with the mode Wealthfolio
+ * has. An asset is found by its id; one that is not in the list is left out.
+ */
+export function changedModes(
+	assets: Record<string, AssetState>,
+	stored: StoredAsset[],
+): { symbol: string; asset: AssetState; mode: QuoteMode }[] {
+	const modes = new Map(stored.map((a) => [a.id, a.mode]));
+	return Object.entries(assets).flatMap(([symbol, asset]) => {
+		const mode = modes.get(asset.id);
+		return mode && mode !== asset.mode ? [{ symbol, asset, mode }] : [];
+	});
 }
 
 /** MARKET assets that have waited long enough for a missing quote to mean something. */

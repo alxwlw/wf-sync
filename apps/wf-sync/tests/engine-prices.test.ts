@@ -413,4 +413,124 @@ describe('prices in a pass', () => {
 		expect(summary.failed).toEqual([]);
 		expect(summary.ok).toEqual(['static']);
 	});
+
+	test('a coin set to MANUAL in Wealthfolio is quoted in the same pass', async () => {
+		known('XYZ', HOUR);
+		coin('XYZ').mode = 'MANUAL';
+
+		await pass(account('Wallet', { symbol: 'XYZ', quantity: '4', priceUsd: 5 }));
+
+		expect(wf.prices).toEqual([{ assetId: 'id-XYZ', usd: 5, at: NOW }]);
+		expect(wf.refreshed).toEqual([]);
+		expect(saved('XYZ')).toBe('MANUAL');
+		expect(wf.calls).not.toContain('setQuoteMode');
+		expect(infos).toContain('XYZ: set to MANUAL in Wealthfolio — priced by wf-sync from now on');
+	});
+
+	test('a coin set to MARKET in Wealthfolio is no longer quoted', async () => {
+		manual('XYZ');
+		coin('XYZ').mode = 'MARKET';
+
+		await pass(account('Wallet', { symbol: 'XYZ', quantity: '4', priceUsd: 5 }));
+
+		expect(wf.prices).toEqual([]);
+		expect(wf.refreshed).toEqual([['id-XYZ']]);
+		// Never quoted and seven hours old: the audit of this pass still leaves it alone.
+		expect(wf.calls).not.toContain('setQuoteMode');
+		expect(state.assets.XYZ).toEqual({ id: 'id-XYZ', mode: 'MARKET', createdAt: NOW.getTime() });
+		expect(infos).toContain(
+			'XYZ: set to MARKET in Wealthfolio — wf-sync no longer writes its price',
+		);
+	});
+
+	test('a listed coin set to MARKET in Wealthfolio goes back to MANUAL', async () => {
+		config.pricing = { manualSymbols: ['WBT'], exchanges: [] };
+		manual('WBT');
+		coin('WBT').mode = 'MARKET';
+
+		await pass(account('Wallet', { symbol: 'WBT', quantity: '2', priceUsd: 30 }));
+
+		expect(coin('WBT').mode).toBe('MANUAL');
+		expect(saved('WBT')).toBe('MANUAL');
+		expect(wf.prices).toEqual([{ assetId: 'id-WBT', usd: 30, at: NOW }]);
+		expect(infos).toContain('WBT: listed in manual_symbols — switched to wf-sync prices (MANUAL)');
+		expect(infos.filter((m) => m.includes('set to MARKET'))).toEqual([]);
+	});
+
+	test('a coin just set to MANUAL is not said to rely on market data', async () => {
+		known('XYZ', HOUR);
+		coin('XYZ').mode = 'MANUAL';
+
+		await pass(account('Wallet', { symbol: 'XYZ', quantity: '4' }));
+
+		expect(warnings).toEqual([
+			'Wallet: no USD price found for XYZ; it is priced by wf-sync, so it gets no new quote',
+		]);
+	});
+
+	/** How many times the list of assets was asked for. */
+	const reads = () => wf.calls.filter((c) => c === 'assets').length;
+
+	test('a pass without changes reads the assets once', async () => {
+		known('XYZ', HOUR);
+
+		await pass(
+			account('First', { symbol: 'XYZ', quantity: '4', priceUsd: 5 }),
+			account('Second', { symbol: 'XYZ', quantity: '1', priceUsd: 5 }),
+		);
+
+		expect(reads()).toBe(1);
+		expect(wf.calls).not.toContain('setQuoteMode');
+		expect(infos.filter((m) => m.includes('set to'))).toEqual([]);
+	});
+
+	test('a pass without coins does not read the assets', async () => {
+		known('XYZ', HOUR);
+
+		await pass(account('Empty'));
+		await pass(account('Dusty', { symbol: 'XYZ', quantity: '0.1', priceUsd: 4 }));
+
+		expect(wf.snapshots).toHaveLength(2);
+		expect(reads()).toBe(0);
+	});
+
+	test('assets that could not be read once are read again', async () => {
+		known('XYZ', HOUR);
+		coin('XYZ').mode = 'MANUAL';
+		spyOn(wf, 'assets').mockImplementationOnce(async () => {
+			throw new Error('no assets');
+		});
+
+		const summary = await pass(account('Wallet', { symbol: 'XYZ', quantity: '4', priceUsd: 5 }));
+
+		expect(warnings).toEqual(['Could not read the assets of Wealthfolio: no assets']);
+		expect(summary.failed).toEqual([]);
+		expect(wf.snapshots.map((s) => s.positions)).toEqual([
+			[{ assetId: 'id-XYZ', symbol: 'XYZ', quantity: '4' }],
+		]);
+		// The second read takes the mode too.
+		expect(saved('XYZ')).toBe('MANUAL');
+		expect(wf.prices).toEqual([{ assetId: 'id-XYZ', usd: 5, at: NOW }]);
+	});
+
+	test('assets that cannot be read fail only the connector with coins', async () => {
+		spyOn(wf, 'assets').mockImplementation(async () => {
+			throw new Error('no assets');
+		});
+		const coins = new StaticConnector('coins', 'x', undefined, {}, ctx());
+		coins.accounts = [account('Wallet', { symbol: 'XYZ', quantity: '4', priceUsd: 5 })];
+		const money = new StaticConnector('money', 'x', undefined, {}, ctx());
+		const jar = account('Jar');
+		jar.holdings!.addCash('USD', '9');
+		money.accounts = [jar];
+
+		const summary = await new SyncEngine(config, state, wf, new TablePrices(), world, log).run([
+			coins,
+			money,
+		]);
+
+		expect(summary.failed).toEqual([{ id: 'coins', error: 'no assets' }]);
+		expect(summary.ok).toEqual(['money']);
+		expect(wf.snapshots.map((s) => s.cash)).toEqual([{ USD: '9' }]);
+	});
 });

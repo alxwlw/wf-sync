@@ -191,7 +191,12 @@ nothing and the asset keeps its last quote. An asset that had quotes and only we
 and logged.
 Symbols in `pricing.manual_symbols` are priced by wf-sync from the start (WBT is not on Yahoo). A symbol added
 to the list later is switched on the first run after a restart (the config is read at start), and market quotes
-of earlier days stay in its history. Taking a symbol off the list does not switch it back.
+of earlier days stay in its history. Taking a symbol off the list does not switch it back; you can switch it
+in Wealthfolio.
+A quote mode changed in the Wealthfolio interface takes effect on the next run. After a change to `MANUAL`
+wf-sync writes the price, and overwrites one you typed in if it knows a price for the coin. After a change to
+`MARKET` wf-sync writes it no more: its earlier quotes stay in the history, and an asset without a single
+quote becomes `MANUAL` again after 6 hours. A symbol in `pricing.manual_symbols` goes back to `MANUAL`.
 
 ### Monobank
 

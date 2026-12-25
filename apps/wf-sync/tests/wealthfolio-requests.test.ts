@@ -132,6 +132,7 @@ describe('requests to Wealthfolio', () => {
 			{ method: 'POST', path: '/api/v1/auth/login', body: { password: 'pw' } },
 			{ method: 'GET', path: '/api/v1/settings', body: undefined },
 			{ method: 'PUT', path: '/api/v1/settings', body: { baseCurrency: 'EUR' } },
+			{ method: 'GET', path: '/api/v1/assets', body: undefined },
 			{
 				method: 'POST',
 				path: '/api/v1/market-data/quotes/latest',
@@ -159,7 +160,6 @@ describe('requests to Wealthfolio', () => {
 					provider: 'WF_SYNC',
 				},
 			},
-			{ method: 'GET', path: '/api/v1/assets', body: undefined },
 			{
 				method: 'POST',
 				path: '/api/v1/assets',

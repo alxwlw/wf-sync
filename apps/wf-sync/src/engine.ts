@@ -14,6 +14,7 @@ import type { Logger } from './log.ts';
 import { type AccountData, trackingMode } from './models.ts';
 import {
 	awaitingReview,
+	changedModes,
 	listedForManual,
 	manualQuotes,
 	newAssetMode,
@@ -99,7 +100,6 @@ export class SyncEngine {
 		if (!opts.dryRun) {
 			await this.wf.login();
 			await this.ensureBaseCurrency();
-			await this.auditMarketAssets();
 		}
 
 		// 1. fetch
@@ -123,17 +123,26 @@ export class SyncEngine {
 			f.accounts.flatMap((a) => (a.holdings ? [a.holdings] : [])),
 		);
 		const valuation = await valueHoldings(snapshots, this.prices, this.config);
+		const leftOut: [account: string, valued: ValuedSnapshot][] = [];
 		let next = 0;
 		for (const f of fetched) {
 			// New objects: what a connector returned stays as it was.
 			f.accounts = f.accounts.map((a) => {
 				if (!a.holdings) return a;
 				const valued = valuation.snapshots[next++]!;
-				this.logLeftOut(a.name, valued, valuation.prices);
+				leftOut.push([a.name, valued]);
 				summary.totalUsd += valued.totalUsd;
 				return { ...a, holdings: valued.holdings };
 			});
 		}
+
+		// Quote modes are settled after the valuation, which says whether the pass has coins, and
+		// before anything is said or written about them.
+		if (!opts.dryRun) {
+			if (valuation.snapshots.some((s) => s.holdings.positions.length)) await this.takeModes();
+			await this.auditMarketAssets();
+		}
+		for (const [name, valued] of leftOut) this.logLeftOut(name, valued, valuation.prices);
 
 		if (opts.dryRun) {
 			for (const f of fetched) {
@@ -258,10 +267,10 @@ export class SyncEngine {
 
 	private async ensureAsset(symbol: string, name?: string): Promise<AssetState> {
 		const cached = this.state.assets[symbol];
-		this.wfAssets ??= await this.wf.assets();
-		if (cached && this.wfAssets.some((x) => x.id === cached.id)) return cached;
+		const stored = await this.storedAssets();
+		if (cached && stored.some((x) => x.id === cached.id)) return cached;
 
-		const found = this.wfAssets.find((x) => x.symbol === symbol);
+		const found = stored.find((x) => x.symbol === symbol);
 		if (found) {
 			// createdAt = first seen by wf-sync, so pre-existing assets get the same grace period.
 			const s: AssetState = {
@@ -274,11 +283,47 @@ export class SyncEngine {
 		}
 		const mode = newAssetMode(symbol, this.config);
 		const created = await this.wf.createAsset(symbol, name, mode);
-		this.wfAssets.push(created);
+		stored.push(created);
 		const s: AssetState = { id: created.id, mode, createdAt: this.world.now().getTime() };
 		this.state.assets[symbol] = s;
 		this.log.info(`Created asset ${symbol} (${mode})`);
 		return s;
+	}
+
+	/**
+	 * The assets of Wealthfolio, asked for once per pass. A quote mode changed there is taken into
+	 * the state on that first read: the interface wins, and the audit then switches back a coin that
+	 * `manual_symbols` names.
+	 */
+	private async storedAssets(): Promise<StoredAsset[]> {
+		if (this.wfAssets) return this.wfAssets;
+		const stored = await this.wf.assets();
+		for (const { symbol, asset, mode } of changedModes(this.state.assets, stored)) {
+			asset.mode = mode;
+			if (mode === 'MANUAL') {
+				this.log.info(`${symbol}: set to MANUAL in Wealthfolio — priced by wf-sync from now on`);
+				continue;
+			}
+			// The wait for a first market quote starts again, or an asset that never had one would be
+			// switched back at once.
+			asset.createdAt = this.world.now().getTime();
+			// A listed coin goes back to MANUAL, and the audit says so.
+			if (newAssetMode(symbol, this.config) === 'MARKET') {
+				this.log.info(
+					`${symbol}: set to MARKET in Wealthfolio — wf-sync no longer writes its price`,
+				);
+			}
+		}
+		return (this.wfAssets = stored);
+	}
+
+	/** A list that cannot be read only warns here: `ensureAsset` asks again where it is needed. */
+	private async takeModes(): Promise<void> {
+		try {
+			await this.storedAssets();
+		} catch (e) {
+			this.log.warn(`Could not read the assets of Wealthfolio: ${errorMessage(e)}`);
+		}
 	}
 
 	/** A fresh Wealthfolio (onboarding skipped) has no base currency, and then no valuation runs at all. */
@@ -298,6 +343,7 @@ export class SyncEngine {
 	 * MARKET assets listed in `manual_symbols`, and those Wealthfolio has never managed to price
 	 * (e.g. a token Yahoo doesn't list), are switched to MANUAL so wf-sync's own prices are used.
 	 * An asset that had quotes and merely went stale (provider outage, server down) is left alone.
+	 * It goes by the modes of the state, so it runs after those of Wealthfolio are taken.
 	 */
 	private async auditMarketAssets(): Promise<void> {
 		const now = this.world.now();
