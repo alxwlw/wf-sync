@@ -1,25 +1,38 @@
 /**
- * Runs deploy/dokploy-rollout.sh with `op`, `docker`, `curl`, `tailscale` and `sleep` faked on PATH. A fake answers
- * the calls the rollout is expected to make, fails on any other and never starts the real program. This file
- * is also the fakes of all but `sleep`: their wrappers on PATH run it with the directory of the case and a name.
- * `jq` and `date` are not faked: their wrappers log the arguments and run the real ones, so that a secret
- * passed to `jq` shows, and so does the moment the rollout reads the clock.
- * The fake `sleep` is the exception: it takes any call and only logs it, so no case waits.
+ * Runs deploy/dokploy-rollout.sh in a sandbox of `@alxwlw/stand`: `op`, `docker`, `curl`, `tailscale` and
+ * `sleep` are fakes first on PATH. A fake answers the calls the rollout is expected to make; any other call is
+ * refused and fails the test, and never starts the real program. The script and the compose are copies, laid out
+ * as in the checkout: `checkout/apps/wf-sync/{deploy,node_modules,package.json}`.
+ * `jq` and `date` are not faked: the stand logs their arguments and runs the real ones, so that a secret passed
+ * to `jq` shows, and so does the moment the rollout reads the clock.
+ * The fake `sleep` takes any call and only logs it, so no case waits.
  */
 
 import {
-	appendFileSync,
 	cpSync,
+	existsSync,
 	mkdirSync,
-	mkdtempSync,
 	readFileSync,
-	rmSync,
+	renameSync,
+	symlinkSync,
 	writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { DaemonRecord } from '../src/last-pass.ts';
+import {
+	type CurlFake,
+	type CurlRoute,
+	type DokployFake,
+	fakeCurl,
+	fakeDocker,
+	fakeDokploy,
+	fakeOp,
+	fakeTailscale,
+	sq,
+	type Stand,
+	type TailscalePeer,
+	UNEXPECTED_ROUTE,
+} from '@alxwlw/stand';
 
 export interface Dokploy {
 	composeFile: string;
@@ -76,22 +89,8 @@ export interface RolloutRun {
 	stored: Dokploy;
 	/** When the container that `docker restart` started began, if it was called. */
 	restartedAt?: string;
-}
-
-/** What the fakes of one run share, in state.json. */
-interface World {
-	fields: Record<string, string>;
-	stored: Dokploy;
-	mounts: unknown[];
-	oldImage: boolean;
-	noHealthcheck: boolean;
-	deploy?: Deploy;
-	deployments: unknown[];
-	/** The sync container: when it started, `status` calls since then, RestartCount reads of the run. */
-	startedAt?: string;
-	restartedAt?: string;
-	statusCalls: number;
-	countCalls: number;
+	/** The requests of the run and their bodies. */
+	curl: CurlFake;
 }
 
 export const FIELDS = {
@@ -102,309 +101,237 @@ export const FIELDS = {
 
 export const STORED_ENV = "TS_AUTHKEY='tskey-auth-stored'\n";
 
-const PROGRAMS = ['op', 'docker', 'curl', 'tailscale'];
-const LOGGED = ['jq', 'date'];
 const APP = join(import.meta.dir, '..');
 const OP_ITEM = 'op://test/wf-sync';
 const DOKPLOY_URL = 'http://dokploy.invalid';
 const SYNC_CONTAINER = 'sync1';
-const HOUR = 3_600_000;
+/** The node of the sidecar, under the MagicDNS suffix that the stand's `tailscale` answers with. */
+const NODE: TailscalePeer = {
+	ID: 'n1',
+	DNSName: 'wealthfolio.tailnet.example.',
+	Tags: ['tag:apps'],
+	Online: true,
+};
+const AUTH_STATUS = 'https://wealthfolio.tailnet.example/api/v1/auth/status';
 /**
  * What the image from before the `env` command answers to it: it loads the config before it looks at the
  * command, so a config with `${WF_PASSWORD}` fails there.
  */
 const OLD_IMAGE_ANSWER = 'Environment variable WF_PASSWORD is not set';
 
-export async function rollout(
-	mode: '--check' | '--apply',
+/** The stand's `op` leaves its stdin alone; the real one may read it. */
+function fakeOpReadingStdin(s: Stand, fields: Record<string, string>): void {
+	const refs = Object.entries(fields).map(([name, value]) => [`${OP_ITEM}/${name}`, value]);
+	fakeOp(s, { refs: Object.fromEntries(refs) });
+	// A loop that feeds itself through stdin loses its lines here.
+	renameSync(join(s.bin, 'op'), join(s.bin, 'op.stand'));
+	s.stub('op', 'cat >/dev/null; exec "$D/bin/op.stand" "$@"', { quiet: true });
+}
+
+/** `mounts.create` and `mounts.update`: the stand's Dokploy knows no mounts. */
+function mountRoutes(s: Stand, deploy: Deploy | undefined): CurlRoute[] {
+	const jq = sq(s.real('jq'));
+	const date = sq(s.real('date'));
+	const rewrite = (filter: string): string =>
+		`n=$(${jq} --argjson b "$req" ${sq(filter)} "$D/dokploy/compose.json") && printf '%s\\n' "$n" >"$D/dokploy/compose.json"`;
+	// The container that the deploy keeps or recreates, by when config.yaml was written.
+	let start = '';
+	if (deploy) {
+		let [offset, millis] = [3600, '000'];
+		if (deploy.sameSecond) [offset, millis] = [0, '999'];
+		else if (deploy.kept) offset = -3600;
+		start = `at=$(${date} -u -d "@$(($(${date} +%s) + ${offset}))" +%Y-%m-%dT%H:%M:%S)
+printf '%s' "$at.${millis}123456Z" >"$D/container/startedAt"`;
+	}
+	return [
+		{
+			match: `POST ${DOKPLOY_URL}/api/mounts.create`,
+			run: `${rewrite('.mounts += [{mountId: "m1"} + $b]')}\n${start}`,
+		},
+		{
+			match: `POST ${DOKPLOY_URL}/api/mounts.update`,
+			run: `if ${jq} -e --argjson b "$req" 'any(.mounts[]; .mountId == $b.mountId)' "$D/dokploy/compose.json" >/dev/null; then
+${rewrite('.mounts |= map(if .mountId == $b.mountId then .content = $b.content else . end)')}
+${start}
+else
+${UNEXPECTED_ROUTE}
+fi`,
+		},
+	];
+}
+
+/** Dokploy with the app of the rollout, and Wealthfolio behind its node. */
+function fakeApis(s: Stand, options: RolloutOptions): { dokploy: DokployFake; curl: CurlFake } {
+	const app = { name: 'wealthfolio', composeId: 'c1' };
+	const dokploy = fakeDokploy(s, {
+		projects: [
+			{ name: 'wf-sync', projectId: 'p1', environments: [{ environmentId: 'e1', compose: [app] }] },
+		],
+		compose: {
+			...app,
+			appName: 'wf-sync-test',
+			composeFile: '',
+			env: STORED_ENV,
+			...options.stored,
+			mounts: [],
+			deployments: [],
+		},
+	});
+	const stopHere: CurlRoute = {
+		match: `POST ${DOKPLOY_URL}/api/compose.deploy`,
+		run: `code=500; resp='{"message":"stop here"}'`,
+	};
+	const authStatus: CurlRoute = {
+		match: `GET ${AUTH_STATUS}`,
+		run: `if [ "$ALL" != "-fsS -m 5 -o /dev/null $url" ]; then
+${UNEXPECTED_ROUTE}
+fi`,
+	};
+	// The app exists: a request that creates, deletes, stops or starts one is refused. The others answer
+	// on the panel's own address and for this app only.
+	const known = dokploy.routes
+		.filter((route) => !/\.(create|delete|stop|start)$/.test(route.match))
+		.map((route) => ({
+			...route,
+			match: route.match
+				.replace('*/api/', `${DOKPLOY_URL}/api/`)
+				.replace('composeId=*', `composeId=${app.composeId}`),
+		}));
+	const curl = fakeCurl(s, [
+		...(options.deploy ? [] : [stopHere]),
+		...mountRoutes(s, options.deploy),
+		authStatus,
+		...known,
+	]);
+	return { dokploy, curl };
+}
+
+/**
+ * `docker`: the image of the sync and its container, whose state is files under `container/`. The names of the
+ * config and `status` are answered by the real `src/cli.ts`.
+ */
+function fakeSyncDocker(
+	s: Stand,
 	options: RolloutOptions,
-): Promise<RolloutRun> {
-	const dir = mkdtempSync(join(tmpdir(), 'wfsync-rollout-'));
-	try {
-		const deploy = join(dir, 'deploy');
+	configPath: string,
+	fields: Record<string, string>,
+): void {
+	mkdirSync(join(s.dir, 'container'));
+	const { deploy } = options;
+	const image = 'ghcr.io/alxwlw/wf-sync:*';
+	const bun = sq(process.execPath);
+	const date = sq(s.real('date'));
+	const project = 'label=com.docker.compose.project=wf-sync-test';
+	const words = (list: (string | number | null)[]): string =>
+		list.map((item) => sq(String(item))).join(' ');
+	// The number of words of a call, where the pattern alone would let a `*` take several.
+	const arity = (count: number): string => `[ $# = ${count} ] || exit 99`;
+	const running = `[ -f "$D/container/startedAt" ] || { printf 'docker fake: no container before a deploy\\n' >&2; exit 99; }`;
+	// Sets `n`, how often the call was made before, and `i`, the entry of `list` that answers it.
+	const next = (counter: string): string => `n=0
+[ ! -f "$D/container/${counter}" ] || n=$(<"$D/container/${counter}")
+i=$((n < \${#list[@]} ? n : \${#list[@]} - 1))`;
+	const passes = words(deploy?.passes ?? []);
+	const afterRestart = deploy?.afterRestart
+		? `[ ! -f "$D/container/restartedAt" ] || list=(${words(deploy.afterRestart)})`
+		: '';
+	const environment = Object.entries(fields)
+		.map(([name, value]) => `export ${name}=${sq(value)}`)
+		.join('\n');
+	fakeDocker(s, {
+		[`run --rm -i --network none ${image} env -c /dev/stdin`]: options.oldImage
+			? `printf '%s\\n' ${sq(OLD_IMAGE_ANSWER)} >&2; exit 1`
+			: `${arity(9)}
+exec ${bun} ${sq(join(APP, 'src', 'cli.ts'))} env -c /dev/stdin`,
+		[`run --rm -i --entrypoint bun ${image} -e *Bun.password.hash*`]: `${arity(8)}
+cat >/dev/null
+printf '%s\\n' '$argon2id$fake'`,
+		[`image inspect -f {{if .Config.Healthcheck}}yes{{end}} ${image}`]: `printf '%s\\n' ${options.noHealthcheck ? "''" : 'yes'}`,
+		[`ps -qf ${project} -f label=com.docker.compose.service=wf-sync`]: deploy?.missing
+			? ':'
+			: `printf '%s\\n' ${SYNC_CONTAINER}`,
+		[`inspect -f {{.State.StartedAt}} ${SYNC_CONTAINER}`]: `${running}
+printf '%s\\n' "$(<"$D/container/startedAt")"`,
+		[`inspect -f {{.RestartCount}} ${SYNC_CONTAINER}`]: `${running}
+list=(${words(deploy?.restarts ?? [0])})
+${next('countCalls')}
+[ "\${list[$i]}" != null ] || { printf 'error: no such object: ${SYNC_CONTAINER}\\n' >&2; exit 1; }
+printf '%s\\n' "\${list[$i]}"
+printf '%s' $((n + 1)) >"$D/container/countCalls"`,
+		[`restart ${SYNC_CONTAINER}`]: `${running}
+at=$(${date} -u -d '+2 hours' +%Y-%m-%dT%H:%M:%S.%NZ)
+printf '%s' "$at" >"$D/container/startedAt"
+printf '%s' "$at" >"$D/container/restartedAt"
+printf 0 >"$D/container/statusCalls"
+printf '%s\\n' ${SYNC_CONTAINER}`,
+		[`logs --tail 20 ${SYNC_CONTAINER}`]: `echo 'a line of the sync log'`,
+		[`exec ${SYNC_CONTAINER} bun src/cli.ts status --since *`]: `${arity(7)}
+${running}
+list=(${passes})
+${afterRestart}
+${next('statusCalls')}
+[ "$i" -ge 0 ] || { echo 'the case gives \`status\` nothing to find' >&2; exit 99; }
+printf '%s' $((n + 1)) >"$D/container/statusCalls"
+${environment}
+exec ${bun} ${sq(join(APP, 'tests', 'rollout-status.ts'))} ${sq(configPath)} "$(<"$D/container/startedAt")" "\${list[$i]}" "\${@: -1}"`,
+	});
+}
+
+/** `rollout` over the sandboxes of `stand`, one for each run. */
+export function rolloutOn(
+	stand: () => Stand,
+): (mode: '--check' | '--apply', options: RolloutOptions) => RolloutRun {
+	return (mode, options) => {
+		const s = stand();
+		const app = join(s.dir, 'checkout', 'apps', 'wf-sync');
+		const deploy = join(app, 'deploy');
 		cpSync(join(APP, 'deploy'), deploy, { recursive: true });
+		symlinkSync(join(APP, 'node_modules'), join(app, 'node_modules'));
+		cpSync(join(APP, 'package.json'), join(app, 'package.json'));
 		const composePath = join(deploy, 'docker-compose.dokploy.yml');
 		if (options.compose) {
 			writeFileSync(composePath, options.compose(readFileSync(composePath, 'utf8')));
 		}
-		const bin = join(dir, 'bin');
-		mkdirSync(bin);
-		for (const program of PROGRAMS) {
-			writeFileSync(
-				join(bin, program),
-				`#!/usr/bin/env bash\nexec "${process.execPath}" "${import.meta.path}" "${dir}" ${program} "$@"\n`,
-				{ mode: 0o755 },
-			);
-		}
-		for (const program of LOGGED) {
-			const real = Bun.which(program);
-			if (!real) throw new Error(`${program} is not on PATH`);
-			writeFileSync(
-				join(bin, program),
-				`#!/usr/bin/env bash\nargs="$*"\nprintf '${program} %s\\n' "\${args//$'\\n'/ }" >>"${dir}/calls.log"\nexec "${real}" "$@"\n`,
-				{ mode: 0o755 },
-			);
-		}
-		writeFileSync(join(dir, 'config.yaml'), options.config);
-		const world: World = {
-			fields: { ...FIELDS, ...options.fields },
-			stored: { composeFile: '', env: STORED_ENV, ...options.stored },
-			mounts: [],
-			oldImage: options.oldImage ?? false,
-			noHealthcheck: options.noHealthcheck ?? false,
-			deploy: options.deploy,
-			deployments: [],
-			statusCalls: 0,
-			countCalls: 0,
-		};
-		writeFileSync(join(dir, 'state.json'), JSON.stringify(world));
-		writeFileSync(join(dir, 'calls.log'), '');
+		const configPath = join(s.dir, 'config.yaml');
+		writeFileSync(configPath, options.config);
 
-		// Not a bun process like the other fakes: the wait loop calls it over and over.
-		writeFileSync(
-			join(bin, 'sleep'),
-			`#!/usr/bin/env bash\nprintf 'sleep %s\\n' "$*" >>"${dir}/calls.log"\n`,
-			{ mode: 0o755 },
-		);
+		const fields = { ...FIELDS, ...options.fields };
+		fakeOpReadingStdin(s, fields);
+		fakeTailscale(s, { peers: [NODE] });
+		const { dokploy, curl } = fakeApis(s, options);
+		fakeSyncDocker(s, options, configPath, fields);
+		s.passThrough('jq', 'date');
+		s.stub('sleep', 'exit 0');
 
 		// Nothing is inherited but PATH: the rollout reads its settings from the environment.
-		const env = {
-			PATH: `${bin}:${process.env.PATH}`,
-			HOME: dir,
-			TMPDIR: dir,
-			WF_SYNC_CONFIG_FILE: join(dir, 'config.yaml'),
+		const env: Record<string, string> = {
+			TMPDIR: s.dir,
+			WF_SYNC_CONFIG_FILE: configPath,
 			WF_OP_ITEM: OP_ITEM,
 			DOKPLOY_URL,
 		};
 		const waitSetting = options.waitSetting ?? options.deploy?.waitMinutes?.toString();
-		if (waitSetting !== undefined) Object.assign(env, { WF_PASS_WAIT_MINUTES: waitSetting });
-		const wrapped = [...PROGRAMS, ...LOGGED, 'sleep'];
-		const found = Bun.spawnSync(['bash', '-c', `command -v ${wrapped.join(' ')}`], { env });
-		const expected = wrapped.map((program) => join(bin, program)).join('\n');
-		if (found.stdout.toString().trim() !== expected) {
-			throw new Error(`the fakes are not first on PATH: ${found.stdout.toString()}`);
+		if (waitSetting !== undefined) env.WF_PASS_WAIT_MINUTES = waitSetting;
+		const wrapped = ['op', 'docker', 'curl', 'tailscale', 'jq', 'date', 'sleep'];
+		const found = s.runText(`command -v ${wrapped.join(' ')}`, { env });
+		const expected = wrapped.map((program) => join(s.bin, program)).join('\n');
+		if (found.stdout.trim() !== expected) {
+			throw new Error(`the fakes are not first on PATH: ${found.stdout}`);
 		}
 
-		const run = Bun.spawn(['bash', '-c', 'exec bash dokploy-rollout.sh "$0" 2>&1', mode], {
-			cwd: deploy,
-			env,
-			stdin: 'ignore',
-			stdout: 'pipe',
-			// What stops a run that hangs. Cases run side by side, so this is far above what one run takes alone.
-			timeout: 60_000,
-		});
-		const output = await new Response(run.stdout).text();
-		const code = await run.exited;
-		const after = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')) as World;
+		const run = s.runText(`exec bash dokploy-rollout.sh ${mode} 2>&1`, { cwd: deploy, env });
+		const { composeFile, env: storedEnv } = dokploy.compose() ?? {};
+		if (typeof composeFile !== 'string' || typeof storedEnv !== 'string') {
+			throw new Error('the compose of the stand lost its composeFile or env');
+		}
+		const restartedAt = join(s.dir, 'container', 'restartedAt');
 		return {
-			code,
-			output,
-			calls: readFileSync(join(dir, 'calls.log'), 'utf8').split('\n').filter(Boolean),
-			stored: after.stored,
-			restartedAt: after.restartedAt,
+			code: run.code,
+			output: run.stdout,
+			calls: s.calls(),
+			stored: { composeFile, env: storedEnv },
+			restartedAt: existsSync(restartedAt) ? readFileSync(restartedAt, 'utf8') : undefined,
+			curl,
 		};
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
-}
-
-function refuse(message: string): never {
-	process.stderr.write(`${message}\n`);
-	process.exit(1);
-}
-
-async function op(args: string[], world: World): Promise<void> {
-	const [command, reference = ''] = args;
-	if (command !== 'read' || args.length !== 2 || !reference.startsWith(`${OP_ITEM}/`)) {
-		refuse(`unexpected call: op ${args.join(' ')}`);
-	}
-	// The real `op` may read its stdin: a loop that feeds itself through stdin would lose its lines here.
-	await Bun.stdin.text();
-	const value = world.fields[reference.slice(OP_ITEM.length + 1)];
-	if (value === undefined) refuse(`[ERROR] no field ${reference}`);
-	process.stdout.write(`${value}\n`);
-}
-
-/** A time as `docker inspect` prints it, with nanoseconds. */
-const dockerTime = (ms: number): string => new Date(ms).toISOString().replace('Z', '123456Z');
-
-const save = (dir: string, world: World): void =>
-	writeFileSync(join(dir, 'state.json'), JSON.stringify(world));
-
-/** The record of a daemon that started at `startedAt` and whose last pass went as `found` says. */
-function record(startedAt: string, found: Deploy['passes'][number]): DaemonRecord {
-	const started = Date.parse(startedAt);
-	if (found === 'none') return { version: 1, startedAt };
-	return {
-		version: 1,
-		startedAt,
-		pass: {
-			startedAt: new Date(started + 1000).toISOString(),
-			finishedAt: new Date(started + 2000).toISOString(),
-			ok: found === 'broke off' ? [] : ['bitcoin'],
-			failed: found === 'failed' ? [{ id: 'kraken', error: 'HTTP 429' }] : [],
-			...(found === 'broke off' ? { error: 'Wealthfolio is not up' } : {}),
-		},
 	};
-}
-
-/** `status` in the container: the daemon's record of the case, answered by the real command. */
-async function status(dir: string, world: World, since: string): Promise<never> {
-	const deploy = world.deploy;
-	if (!deploy || !world.startedAt) refuse('unexpected call: docker exec before a deploy');
-	const passes = (world.restartedAt && deploy.afterRestart) || deploy.passes;
-	const found = passes[Math.min(world.statusCalls, passes.length - 1)];
-	if (!found) refuse('the case gives `status` nothing to find');
-	world.statusCalls++;
-	save(dir, world);
-	// Imported here: every fake call loads this file, and only this one needs the config parser.
-	const { loadConfig } = await import('../src/config.ts');
-	const { lastPassPath, writeRecord } = await import('../src/last-pass.ts');
-	const configPath = join(dir, 'config.yaml');
-	const env = { ...world.fields, PATH: process.env.PATH };
-	const config = await loadConfig(configPath, env);
-	writeRecord(lastPassPath(config.stateFile), record(world.startedAt, found));
-	const cli = Bun.spawn(
-		[process.execPath, join(APP, 'src', 'cli.ts'), 'status', '--since', since, '-c', configPath],
-		{ env, stdout: 'inherit', stderr: 'inherit' },
-	);
-	process.exit(await cli.exited);
-}
-
-async function docker(args: string[], dir: string, world: World): Promise<void> {
-	const line = args.join(' ');
-	const image = String.raw`ghcr\.io/alxwlw/wf-sync:\S+`;
-	if (new RegExp(`^run --rm -i --network none ${image} env -c /dev/stdin$`).test(line)) {
-		if (world.oldImage) refuse(OLD_IMAGE_ANSWER);
-		const cli = Bun.spawn(
-			[process.execPath, join(APP, 'src', 'cli.ts'), 'env', '-c', '/dev/stdin'],
-			{ stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' },
-		);
-		process.exit(await cli.exited);
-	}
-	if (
-		new RegExp(`^run --rm -i --entrypoint bun ${image} -e `).test(line) &&
-		line.includes('Bun.password.hash')
-	) {
-		await Bun.stdin.text();
-		process.stdout.write('$argon2id$fake\n');
-		return;
-	}
-	if (
-		new RegExp(
-			String.raw`^image inspect -f \{\{if \.Config\.Healthcheck\}\}yes\{\{end\}\} ${image}$`,
-		).test(line)
-	) {
-		process.stdout.write(world.noHealthcheck ? '\n' : 'yes\n');
-		return;
-	}
-	const project = 'label=com.docker.compose.project=wf-sync-test';
-	if (line === `ps -qf ${project} -f label=com.docker.compose.service=wf-sync`) {
-		if (!world.deploy?.missing) process.stdout.write(`${SYNC_CONTAINER}\n`);
-		return;
-	}
-	if (line === `inspect -f {{.State.StartedAt}} ${SYNC_CONTAINER}` && world.startedAt) {
-		process.stdout.write(`${world.startedAt}\n`);
-		return;
-	}
-	if (line === `inspect -f {{.RestartCount}} ${SYNC_CONTAINER}` && world.startedAt) {
-		const counts = world.deploy?.restarts ?? [0];
-		const count = counts[Math.min(world.countCalls, counts.length - 1)];
-		if (count === null) refuse(`error: no such object: ${SYNC_CONTAINER}`);
-		process.stdout.write(`${count}\n`);
-		world.countCalls++;
-		save(dir, world);
-		return;
-	}
-	if (line === `restart ${SYNC_CONTAINER}` && world.startedAt) {
-		world.startedAt = world.restartedAt = dockerTime(Date.now() + 2 * HOUR);
-		world.statusCalls = 0;
-		save(dir, world);
-		process.stdout.write(`${SYNC_CONTAINER}\n`);
-		return;
-	}
-	if (line === `logs --tail 20 ${SYNC_CONTAINER}`) {
-		process.stdout.write('a line of the sync log\n');
-		return;
-	}
-	const since = new RegExp(
-		String.raw`^exec ${SYNC_CONTAINER} bun src/cli\.ts status --since (\S+)$`,
-	).exec(line)?.[1];
-	if (since) await status(dir, world, since);
-	refuse(`unexpected call: docker ${line}`);
-}
-
-function tailscale(args: string[]): void {
-	if (args.join(' ') !== 'status --json') refuse(`unexpected call: tailscale ${args.join(' ')}`);
-	const node = {
-		ID: 'n1',
-		DNSName: 'wealthfolio.example.ts.net.',
-		Tags: ['tag:apps'],
-		Online: true,
-	};
-	process.stdout.write(JSON.stringify({ MagicDNSSuffix: 'example.ts.net', Peer: { n1: node } }));
-}
-
-/**
- * The calls the rollout makes to Dokploy and to Wealthfolio. Without `deploy` in the case the deploy is
- * refused, to end the run there.
- */
-async function curl(args: string[], dir: string, world: World): Promise<void> {
-	const url = args.at(-1) ?? '';
-	const auth = 'https://wealthfolio.example.ts.net/api/v1/auth/status';
-	if (args.join(' ') === `-fsS -m 5 -o /dev/null ${auth}`) return;
-	const out = args[args.indexOf('-o') + 1];
-	const post = args.includes('--data-binary');
-	if (!url.startsWith(`${DOKPLOY_URL}/api/`) || !args.includes('-o') || !out) {
-		refuse(`unexpected call: curl ${args.join(' ')}`);
-	}
-	const call = `${post ? 'POST' : 'GET'} ${url.slice(`${DOKPLOY_URL}/api/`.length)}`;
-	const body = post ? JSON.parse(await Bun.stdin.text()) : undefined;
-	let status = 200;
-	let answer: unknown = {};
-	if (call === 'GET project.all') {
-		const compose = [{ name: 'wealthfolio', composeId: 'c1' }];
-		answer = [{ name: 'wf-sync', environments: [{ environmentId: 'e1', compose }] }];
-	} else if (call === 'GET compose.one?composeId=c1') {
-		const { stored, mounts, deployments } = world;
-		answer = { appName: 'wf-sync-test', ...stored, mounts, deployments };
-	} else if (call === 'POST compose.update') {
-		world.stored.composeFile = body.composeFile;
-	} else if (call === 'POST compose.saveEnvironment') {
-		world.stored.env = body.env;
-	} else if (call === 'POST mounts.create') {
-		world.mounts.push({ mountId: 'm1', ...body });
-		// The container that the deploy keeps or recreates, by when config.yaml was written.
-		const second = Math.floor(Date.now() / 1000) * 1000;
-		if (world.deploy?.sameSecond) {
-			world.startedAt = dockerTime(second + 999);
-		} else if (world.deploy) {
-			world.startedAt = dockerTime(second + (world.deploy.kept ? -HOUR : HOUR));
-		}
-	} else if (call === 'POST compose.deploy' && world.deploy) {
-		world.deployments.push({
-			deploymentId: 'd1',
-			createdAt: dockerTime(Date.now()),
-			status: 'done',
-		});
-	} else if (call === 'POST compose.deploy') {
-		status = 500;
-		answer = { message: 'stop here' };
-	} else {
-		refuse(`unexpected call: curl ${call}`);
-	}
-	writeFileSync(join(dir, 'state.json'), JSON.stringify(world));
-	writeFileSync(out, JSON.stringify(answer));
-	process.stdout.write(String(status));
-}
-
-if (import.meta.main) {
-	const [dir = '', program = '', ...args] = process.argv.slice(2);
-	appendFileSync(join(dir, 'calls.log'), `${[program, ...args].join(' ')}\n`);
-	const world = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')) as World;
-	if (program === 'op') await op(args, world);
-	else if (program === 'docker') await docker(args, dir, world);
-	else if (program === 'tailscale') tailscale(args);
-	else if (program === 'curl') await curl(args, dir, world);
-	else refuse(`unexpected call: ${program}`);
 }
