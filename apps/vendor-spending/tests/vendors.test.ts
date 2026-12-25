@@ -59,7 +59,7 @@ describe('vendorCharges', () => {
 
 	test('a text vendor is spelled as its newest operation spells it', () => {
 		const newer = operation({ activityDate: on('2026-11-01'), notes: 'Delta  AI' });
-		const older = operation({ activityDate: on('2026-10-01'), notes: 'DELTA AI' });
+		const older = operation({ activityDate: on('2026-10-01'), notes: 'delta ai' });
 		for (const operations of [
 			[older, newer],
 			[newer, older],
@@ -93,6 +93,11 @@ describe('vendorCharges', () => {
 		);
 		expect(bare!.vendor).not.toBe(paid!.vendor);
 		expect(bare!.label).toBe('Alpha Cloud');
+	});
+
+	test('a payee without a text takes no other charge without one', () => {
+		const [paid, bare] = vendorsOf(operation({ payee: alpha }), operation());
+		expect(bare).not.toBe(paid);
 	});
 
 	test('a payee and a text never share a key', () => {
@@ -135,15 +140,15 @@ describe('vendorLines', () => {
 	test('a line is a row, a vendor and a currency, with its sum and count by month', () => {
 		const paid = (day: string, amount: string, category: string, currency = 'UAH') =>
 			operation({ activityDate: on(day), amount, category, currency, notes: 'Beta Host' });
-		const lines = vendorLines(
-			charges(
-				paid('2026-11-01', '0.1', 'cloud'),
-				paid('2026-11-20', '0.2', 'cloud'),
-				paid('2026-12-01', '5', 'cloud'),
-				paid('2026-12-02', '7', 'software'),
-				paid('2026-12-03', '9', 'cloud', 'USD'),
-			),
+		const found = charges(
+			paid('2026-11-01', '0.1', 'cloud'),
+			paid('2026-11-20', '0.2', 'cloud'),
+			paid('2026-12-01', '5', 'cloud'),
+			paid('2026-12-02', '7', 'software'),
+			paid('2026-12-03', '9', 'cloud', 'USD'),
 		);
+		const lines = vendorLines(found);
+		expect(lines.map((l) => l.vendor)).toEqual(Array(3).fill(found[0]!.vendor));
 		expect(lines.map((l) => [l.row, l.currency, l.label, [...l.months]])).toEqual([
 			[
 				'Alpha Cloud',

@@ -67,7 +67,7 @@ export function vendorCharges(operations: readonly CashActivity[], family: Famil
 		if (operation.payee) {
 			vendor = payeeKey(operation.payee.id);
 			spell(vendor, operation.activityDate, operation.payee.name);
-		} else if (text && payees?.size === 1) {
+		} else if (payees?.size === 1) {
 			vendor = payeeKey([...payees][0]!);
 		} else {
 			// A charge without a text goes by the name of its row.

@@ -59,6 +59,15 @@ describe('levelAt', () => {
 		expect(levelAt(line, NOW)).toEqual({ amount: 8, payments: 1 });
 	});
 
+	test('the middle one of an odd number of months is the level', () => {
+		const line = lineOf(
+			paid('Alpha Cloud', '2026-09', '20'),
+			paid('Alpha Cloud', '2026-10', '7'),
+			paid('Alpha Cloud', '2026-11', '8'),
+		);
+		expect(levelAt(line, NOW)).toEqual({ amount: 8, payments: 1 });
+	});
+
 	test('two earlier months are not enough', () => {
 		const line = lineOf(...monthly('Alpha Cloud', '8', '2026-10', '2026-11', NOW));
 		expect(levelAt(line, NOW)).toBeUndefined();
@@ -219,21 +228,33 @@ describe('hintsFor', () => {
 		]);
 	});
 
+	test('no charges, no hints', () => {
+		expect(hints()).toEqual([]);
+	});
+
 	test('the order of the operations does not change the hints', () => {
-		const first = (currency: string, category: string, amount: string) =>
-			paid('Delta AI', NOW, amount, { currency, category });
-		const twin = (id: string) =>
-			paid('', NOW, '2', { payee: { id, name: 'Twin' }, currency: id === 't1' ? 'USD' : 'EUR' });
+		// Charges of one day that differ only in the row, or only in the currency.
+		const first = (currency: string, category: string) =>
+			paid('Delta AI', NOW, '4', { currency, category });
+		// Two payees of one name whose earlier charges are the same, and the last ones are not.
+		const twin = (id: string, last: string) =>
+			['2026-09', '2026-10', '2026-11', NOW].map((month) =>
+				paid('', month, month === NOW ? last : '3', { payee: { id, name: 'Twin' } }),
+			);
 		const operations = [
 			...old,
-			first('USD', 'software', '4'),
-			first('UAH', 'cloud', '5'),
-			first('UAH', 'cloud', '6'),
-			twin('t1'),
-			twin('t2'),
+			first('UAH', 'software'),
+			first('UAH', 'cloud'),
+			first('USD', 'cloud'),
+			...twin('t1', '10'),
+			...twin('t2', '12'),
 		];
 		const told = hints(...operations);
-		expect(told).toHaveLength(3);
+		expect(told).toMatchObject([
+			{ kind: 'spike', amount: '10' },
+			{ kind: 'spike', amount: '12' },
+			{ kind: 'new', label: 'Delta AI', row: 'Alpha Cloud', currency: 'UAH' },
+		]);
 		expect(hints(...operations.toReversed())).toEqual(told);
 	});
 });
