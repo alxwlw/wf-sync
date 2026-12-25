@@ -230,7 +230,8 @@ quote becomes `MANUAL` again after 6 hours. A symbol in `pricing.manual_symbols`
   Wealthfolio shows a subcategory's sum for any period, but a trend and the change against the prior period
   only for the top level. `wf-sync report <category>` prints the rest: a vendor per row, a month per column, in
   the currency charged. Rules apply to new operations by themselves; for existing ones press rerun on the
-  rules page.
+  rules page. The [Vendor spending addon](https://github.com/alxwlw/wf-sync/tree/main/apps/vendor-spending)
+  shows the same sums on a page of Wealthfolio, by vendor, with hints about spikes and new vendors.
 - **Amounts in the reports are approximate.** They're in the base currency, at one rate for the whole period,
   so a dollar charge on a hryvnia card won't match its dollar price. Refunds count as income.
 
