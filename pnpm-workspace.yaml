@@ -16,6 +16,8 @@ minimumReleaseAgeExclude:
   - '@alxwlw/tsconfig@1.24.0 || 1.25.0'
   - '@alxwlw/repo-rules@1.24.0 || 1.25.0'
   - '@alxwlw/stack-engine@1.24.0 || 1.25.0'
+  - '@alxwlw/dokploy@0.1.0'
+  - '@alxwlw/stand@0.1.0'
 # wf-sync: ccxt's postinstall only prints a banner; bufferutil is an optional native addon of ws.
 allowBuilds:
   ccxt: false

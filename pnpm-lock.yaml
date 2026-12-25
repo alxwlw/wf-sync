@@ -300,6 +300,12 @@ importers:
         specifier: 2.9.1
         version: 2.9.1
     devDependencies:
+      '@alxwlw/dokploy':
+        specifier: 0.1.0
+        version: 0.1.0
+      '@alxwlw/stand':
+        specifier: 0.1.0
+        version: 0.1.0
       '@alxwlw/tsconfig':
         specifier: catalog:dev
         version: 1.25.0
@@ -311,6 +317,9 @@ importers:
         version: 7.1.2
 
 packages:
+
+  '@alxwlw/dokploy@0.1.0':
+    resolution: {integrity: sha512-q8O8wxRJoF11hZuWeIkWyRMF3zsTrPDh1LDmX1HcW/qnkf5Tk6NywKAJDDCBRe+sjeKjoYEoxjLQ24udAASvhA==}
 
   '@alxwlw/oxlint-config@1.25.0':
     resolution: {integrity: sha512-99Ab259nLyrHmHXy/LSuMrPb6y496bc5WM+d/sP2XpKNs1uaBpqYK4M7gCE8NUsocowp3Iz/U4JyWQXnd96uzg==}
@@ -332,6 +341,9 @@ packages:
   '@alxwlw/stack@1.25.0':
     resolution: {integrity: sha512-t1mq7BpxABnk5o+sfbFUIGQqOcTsTsY5Ikad+DmEIbOMoS95EeYKtVl7gaDjd0pmuRTGg1A0UvcWcFKRRmVJXQ==}
     hasBin: true
+
+  '@alxwlw/stand@0.1.0':
+    resolution: {integrity: sha512-Jk1UpD98vSWuLhihbmykb/7DP0H1giG+IjVx3UvRfFfUFrb/SlvGf4CCZ6aSMsyigGzDDurYiKgLH9DtpOceew==}
 
   '@alxwlw/tsconfig@1.25.0':
     resolution: {integrity: sha512-D/Ppj20A1OOVH9rQKpAqXkCf8NbH+FqBc6hN7L0B1yYKpN+PtWWy/XM2yMWoSbjs6vfHEZvZLbYgvExsywsQMg==}
@@ -1690,6 +1702,10 @@ packages:
     resolution: {integrity: sha512-yGfcrUmqLe9gF2XWYmoS05HHltnn8w+OW/F7EYBUXXTnqTRjOcliEcSQ/K4joI5ioKhwkAemxHAnxMNuwT5JLg==}
     hasBin: true
 
+  js-yaml@5.6.1:
+    resolution: {integrity: sha512-4JvNA7WykflevZVCbqF7eXF6rlAf6MJnjaHtglP4ZL5IILblKtqDvlrQPoGZ9UayRXn+C8SRMCMj7YV7YJlPrw==}
+    hasBin: true
+
   json-schema-traverse@1.0.0:
     resolution: {integrity: sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug==}
 
@@ -2367,6 +2383,10 @@ packages:
 
 snapshots:
 
+  '@alxwlw/dokploy@0.1.0':
+    dependencies:
+      js-yaml: 5.6.1
+
   '@alxwlw/oxlint-config@1.25.0(oxlint-tsgolint@7.1.2000)(oxlint@1.98.0(oxlint-tsgolint@7.1.2000))':
     dependencies:
       '@microsoft/tsdoc': 0.17.1
@@ -2394,6 +2414,8 @@ snapshots:
       '@alxwlw/stack-engine': 1.25.0
     transitivePeerDependencies:
       - supports-color
+
+  '@alxwlw/stand@0.1.0': {}
 
   '@alxwlw/tsconfig@1.25.0': {}
 
@@ -3446,6 +3468,10 @@ snapshots:
   js-tokens@4.0.0: {}
 
   js-yaml@5.5.1:
+    dependencies:
+      argparse: 3.0.4
+
+  js-yaml@5.6.1:
     dependencies:
       argparse: 3.0.4
 
