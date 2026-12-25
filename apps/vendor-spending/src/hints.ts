@@ -106,7 +106,8 @@ export function hintsFor(charges: readonly VendorCharge[], currentMonth: string)
 	const recent = [currentMonth, previousMonth(currentMonth)];
 	// A total order, so that the hints do not depend on the order the operations came in.
 	const tieKey = (c: VendorCharge) => JSON.stringify([c.vendor, c.row, c.currency, c.amount]);
-	// Instants: the server leaves a zero fraction of a second out, and a collation may misplace that.
+	// Instants: the server writes a fraction of a second only when it is not zero, so both forms meet in
+	// one answer, and a collation puts `09:00:00+00:00` after `09:00:00.500+00:00`.
 	const ordered = [...charges].sort(
 		(a, b) => Date.parse(a.at) - Date.parse(b.at) || tieKey(a).localeCompare(tieKey(b)),
 	);

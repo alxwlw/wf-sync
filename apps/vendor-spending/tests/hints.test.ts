@@ -240,6 +240,15 @@ describe('hintsFor', () => {
 		}
 	});
 
+	test('a charge without a fraction of a second is earlier than one with it', () => {
+		const at = (time: string, amount: string) =>
+			paid('Delta AI', NOW, amount, { activityDate: `2026-12-05T${time}+00:00` });
+		const operations = [at('09:00:00', '50'), at('09:00:00.500', '1')];
+		for (const inOrder of [operations, [...operations].reverse()]) {
+			expect(hints(...old, ...inOrder)).toMatchObject([{ kind: 'new', amount: '50' }]);
+		}
+	});
+
 	test('no charges, no hints', () => {
 		expect(hints()).toEqual([]);
 	});
