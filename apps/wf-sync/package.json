@@ -18,6 +18,8 @@
 		"yaml": "2.9.1"
 	},
 	"devDependencies": {
+		"@alxwlw/dokploy": "0.1.0",
+		"@alxwlw/stand": "0.1.0",
 		"@alxwlw/tsconfig": "catalog:dev",
 		"@types/bun": "catalog:dev",
 		"typescript": "catalog:dev"
