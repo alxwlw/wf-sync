@@ -501,13 +501,10 @@ describe('the hints', () => {
 
 	test('a usual number of payments with a half is told as both neighbours', async () => {
 		// One payment in July and August, two in September and October: the median is 1.5.
-		const items = ['07', '08', '09', '09', '10', '10', '11', '11'].map((m) =>
-			charge(
-				'Alpha Cloud',
-				'software',
-				`2026-${m}-05`,
-				m === '07' || m === '08' ? '10' : m === '11' ? '10' : '5',
-			),
+		// November, the spike, has two payments of 10.
+		const paid = { '07': [10], '08': [10], '09': [5, 5], '10': [5, 5], '11': [10, 10] };
+		const items = Object.entries(paid).flatMap(([m, amounts]) =>
+			amounts.map((amount) => charge('Alpha Cloud', 'software', `2026-${m}-05`, String(amount))),
 		);
 		mount({ spending: fakeSpending({ searchCashActivities: async () => ({ items }) }) });
 		expect(await screen.findByText('2 payments, usually 1 or 2')).toBeDefined();
