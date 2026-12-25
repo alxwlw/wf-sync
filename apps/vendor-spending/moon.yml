@@ -44,5 +44,7 @@ tasks:
       - 'manifest.json'
       - 'vite.config.ts'
       - 'scripts/**/*'
+      # tests/browser.test.ts compiles the addon with it
+      - 'tsconfig.browser.json'
       - '/apps/wf-sync/src/**/*'
       - '/apps/wf-sync/package.json'

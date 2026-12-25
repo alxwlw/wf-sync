@@ -1,0 +1,8 @@
+// The addon is built for the browsers of `build.target` in `vite.config.ts`, and Vite converts syntax,
+// not library methods: with the library of that target a newer built-in does not resolve.
+// `tests/browser.test.ts` runs it.
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": { "lib": ["es2022", "dom", "dom.iterable"], "types": [] },
+	"include": ["src"]
+}

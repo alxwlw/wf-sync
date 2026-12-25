@@ -228,6 +228,18 @@ describe('hintsFor', () => {
 		]);
 	});
 
+	test('the first charge of a new vendor is the earliest of its day', () => {
+		const at = (hour: string, amount: string, category: string) =>
+			paid('Delta AI', NOW, amount, { category, activityDate: `2026-12-05T${hour}:00+00:00` });
+		// The later one goes first by the name of its row and by its amount as a text.
+		const operations = [at('09:00', '50', 'software'), at('18:00', '1', 'cloud')];
+		for (const inOrder of [operations, [...operations].reverse()]) {
+			expect(hints(...old, ...inOrder)).toMatchObject([
+				{ kind: 'new', amount: '50', row: 'Software', date: '2026-12-05' },
+			]);
+		}
+	});
+
 	test('no charges, no hints', () => {
 		expect(hints()).toEqual([]);
 	});

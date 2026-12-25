@@ -120,6 +120,7 @@ describe('vendorCharges', () => {
 		expect(charge).toMatchObject({
 			amount: '20',
 			currency: 'USD',
+			at: '2026-11-30T12:00:00+00:00',
 			date: '2026-11-30',
 			month: '2026-11',
 		});

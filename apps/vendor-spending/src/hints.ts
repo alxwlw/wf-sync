@@ -29,7 +29,7 @@ const LEVEL_MINIMUM = 3;
 const SPIKE_PERCENT = 130;
 
 function median(values: number[]): number {
-	const sorted = values.toSorted((a, b) => a - b);
+	const sorted = [...values].sort((a, b) => a - b);
 	const half = Math.floor(sorted.length / 2);
 	return sorted.length % 2 ? sorted[half]! : (sorted[half - 1]! + sorted[half]!) / 2;
 }
@@ -38,7 +38,7 @@ function median(values: number[]): number {
 export function levelAt(line: VendorLine, month: string): Level | undefined {
 	const earlier = [...line.months]
 		.filter(([m]) => m < month)
-		.toSorted(([a], [b]) => b.localeCompare(a))
+		.sort(([a], [b]) => b.localeCompare(a))
 		.slice(0, LEVEL_MONTHS)
 		.map(([, sum]) => sum);
 	if (earlier.length < LEVEL_MINIMUM) return undefined;
@@ -105,11 +105,13 @@ function newVendors(charges: readonly VendorCharge[], months: string[]): Hint[] 
 export function hintsFor(charges: readonly VendorCharge[], currentMonth: string): Hint[] {
 	const recent = [currentMonth, previousMonth(currentMonth)];
 	// A total order, so that the hints do not depend on the order the operations came in.
-	const orderKey = (c: VendorCharge) =>
-		JSON.stringify([c.date, c.vendor, c.row, c.currency, c.amount]);
-	const ordered = charges.toSorted((a, b) => orderKey(a).localeCompare(orderKey(b)));
+	const tieKey = (c: VendorCharge) => JSON.stringify([c.vendor, c.row, c.currency, c.amount]);
+	// Instants: the server leaves a zero fraction of a second out, and a collation may misplace that.
+	const ordered = [...charges].sort(
+		(a, b) => Date.parse(a.at) - Date.parse(b.at) || tieKey(a).localeCompare(tieKey(b)),
+	);
 	return [
-		...spikes(ordered, recent).toSorted(freshFirst),
-		...newVendors(ordered, recent).toSorted(freshFirst),
+		...spikes(ordered, recent).sort(freshFirst),
+		...newVendors(ordered, recent).sort(freshFirst),
 	];
 }

@@ -12,6 +12,8 @@ export interface VendorCharge {
 	label: string;
 	/** The name of the subcategory, or of the top category. */
 	row: string;
+	/** The whole `activityDate`: it tells which charge of one day came first. */
+	at: string;
 	date: string;
 	month: string;
 	amount: Dec;
@@ -74,7 +76,7 @@ export function vendorCharges(operations: readonly CashActivity[], family: Famil
 			vendor = textKey(text || row);
 			spell(vendor, operation.activityDate, text || row);
 		}
-		return { vendor, row, date: charge.date, ...countedAmount(charge) };
+		return { vendor, row, at: operation.activityDate, date: charge.date, ...countedAmount(charge) };
 	});
 
 	return read.map((charge) => ({
