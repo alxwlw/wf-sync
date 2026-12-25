@@ -130,6 +130,8 @@ describe('spending table', () => {
 		// `--listFiles` prints absolute paths; every other line is the compiler's message.
 		const messages = lines.filter((line) => !line.startsWith('/'));
 		expect({ exitCode: tsc.exitCode, messages }).toEqual({ exitCode: 0, messages: [] });
+		// The list is read at all: an empty one would pass the check below.
+		expect(lines.some((file) => file.endsWith('/src/charge.ts'))).toBe(true);
 		// A type-only import can pull those types back in, and their globals with them.
 		expect(lines.filter((file) => /@types\/(node|bun)\/|bun-types|lib\.dom/.test(file))).toEqual(
 			[],

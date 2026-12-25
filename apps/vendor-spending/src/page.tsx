@@ -128,8 +128,9 @@ export function Page({ api, now = () => new Date() }: PageProps) {
 		queryKey: ['vendor-spending', 'categories'],
 		queryFn: () => api.spending.getCategories('expense'),
 	});
-	// A storage that fails only forgets the choice, at once: it is not asked again. A failure keeps
-	// what was read before it. Nothing outlives the page: it writes there itself.
+	// A storage that fails only forgets the choice. A failed read is not retried, so the page does
+	// not wait for it; it is read again when the window gets the focus. A failure keeps what was
+	// read before it. Nothing outlives the page: it writes there itself.
 	const stored = useQuery({
 		queryKey: ['vendor-spending', 'category'],
 		queryFn: () => api.storage.get(CATEGORY_KEY),

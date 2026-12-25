@@ -178,12 +178,14 @@ test('a row of one vendor does not open', () => {
 		// Another vendor of the row, but with nothing in the shown months.
 		paid('beta', '2025-12-10', '50'),
 		// The vendor of the row has other rows and another currency; none of them opens it.
-		paid('alpha', '2026-11-10', '10'),
+		...['08', '09', '10', '11'].map((m) => paid('alpha', `2026-${m}-10`, '10')),
 		paid('delta', '2026-11-10', '3', { currency: 'UAH' }),
 		paid('beta', '2026-11-12', '4', { category: 'hosting' }),
 	]);
 
 	expect(row(page, 'Software').vendors).toEqual([]);
+	// The level of the row is the one of the vendor that is shown, not of the other one.
+	expect(usuals(row(page, 'Software'))).toEqual({ '2026-11': 10, '2026-12': 10 });
 	expect(row(page, 'Software').key).toBe('USD Software');
 	expect(row(page, 'Software', 'UAH').vendors).toEqual([]);
 	expect(row(page, 'Hosting').vendors).toEqual([]);
