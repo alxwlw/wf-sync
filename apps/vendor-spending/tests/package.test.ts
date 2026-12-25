@@ -95,6 +95,25 @@ describe('the archive', () => {
 		]);
 	});
 
+	test('needs no README', () => {
+		rmSync(join(temp, 'README.md'));
+		expect(Object.keys(unzipSync(archiveOf(temp)))).not.toContain('README.md');
+		writeFileSync(join(temp, 'README.md'), 'readme');
+	});
+
+	test('the script writes the zip of its own project, from any directory', () => {
+		const zip = join(root, `dist/vendor-spending-${manifest.version}.zip`);
+		const built = readFileSync(zip);
+		rmSync(zip);
+		try {
+			const run = Bun.spawnSync([process.execPath, join(root, 'scripts/pack.ts')], { cwd: temp });
+			expect(run.exitCode).toBe(0);
+			expect([...readFileSync(zip)]).toEqual([...archiveOf(root)]);
+		} finally {
+			writeFileSync(zip, built);
+		}
+	});
+
 	test('is the same for the same code, whatever the clock says', () => {
 		const first = archiveOf(temp);
 		// The first local file header: the DOS time and date are 1980-01-01 00:00.
