@@ -4,3 +4,4 @@ node_modules/
 .claude/plans/
 .claude/active-plan
 .superpowers/
+dist/

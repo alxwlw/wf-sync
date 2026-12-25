@@ -5,7 +5,8 @@
 	"type": "module",
 	"description": "Background sync of crypto exchanges, on-chain wallets and Monobank into self-hosted Wealthfolio",
 	"exports": {
-		".": "./src/sdk.ts"
+		".": "./src/sdk.ts",
+		"./spending": "./src/spending.ts"
 	},
 	"scripts": {
 		"start": "bun src/cli.ts daemon",

@@ -224,21 +224,22 @@ quote becomes `MANUAL` again after 6 hours. A symbol in `pricing.manual_symbols`
   later runs one request per card. `history_days` is read by the first import only.
 - **Categories.** Each note ends with `[mcc 5411]`, because Wealthfolio's rules read notes and nothing else.
   wf-sync adds its cards to the spending reports (`Insights` → `Spending`) once, and seeds one rule per
-  category in `Settings` → `Spending` → `Rules`. They sit below the priority a rule written by hand starts
-  from, so yours wins. A card you take out stays out, and a rule you edit stays edited until the table in
-  `connectors/mcc.ts` changes. Transfers, cash and other money moves stay `Uncategorized`: the code says
+  category in `Settings` → `Spending tracker` → `Rules`. They sit below the priority a rule written by hand
+  starts from, so yours wins. A card you take out stays out, and a rule you edit stays edited until the table
+  in `connectors/mcc.ts` changes. Transfers, cash and other money moves stay `Uncategorized`: the code says
   nothing about what the money bought. `categories: false` turns all of it off.
 - **Payees.** A purchase carries the merchant's name, and Wealthfolio 3.14 or later makes a payee of it: that
   is what its recurring payments and top payees are built on. Transfers, cash and other money moves carry
   none, so people you send money to don't become payees. Operations imported before have no payee: accept
-  the ones Wealthfolio suggests in `Settings` → `Spending` → `Payees`, or set a payee in a rule. A
+  the ones Wealthfolio suggests in `Settings` → `Spending tracker` → `Payees`, or set a payee in a rule. A
   subscription charged in another currency needs `Amount varies` on, or a move of the rate looks like a new
   price.
 - **Spending per vendor.** Add a top-level category with a subcategory per vendor, and a rule on each name.
   Wealthfolio shows a subcategory's sum for any period, but a trend and the change against the prior period
   only for the top level. `wf-sync report <category>` prints the rest: a vendor per row, a month per column, in
   the currency charged. Rules apply to new operations by themselves; for existing ones press rerun on the
-  rules page.
+  rules page. The [Vendor spending addon](https://github.com/alxwlw/wf-sync/tree/main/apps/vendor-spending)
+  shows the same sums on a page of Wealthfolio, by vendor, with hints about spikes and new vendors.
 - **Amounts in the reports are approximate.** They're in the base currency, at one rate for the whole period,
   so a dollar charge on a hryvnia card won't match its dollar price. Refunds count as income.
 
@@ -351,6 +352,9 @@ src/
   last-pass.ts      the daemon's record of its last pass, and what `status` answers about it
   wealthfolio.ts    what wf-sync asks of Wealthfolio, in its own words
   wealthfolio-http.ts  the REST client and the record format
+  charge.ts         a Wealthfolio record read as a charge
+  spending-table.ts the sums behind `report`: by month, a row per currency and name
+  spending.ts       the two above as `@alxwlw/wf-sync/spending`, for a browser bundle
   pricing.ts        price rules and quote modes: stablecoins → the source's own → DefiLlama → tickers
   pricing-http.ts   DefiLlama and exchange tickers
   connectors/       binance/okx/kraken/whitebit (ccxt), zerion, tron, bitcoin, monobank, manual

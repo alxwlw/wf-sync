@@ -9,6 +9,21 @@
 		'github>alxwlw/stack//renovate/night.json5#v1',
 	],
 	packageRules: [
+		// Wealthfolio gives the vendor-spending addon these modules at runtime: the versions here only
+		// stand for the ones the host ships. A newer one passes CI, automerge takes it, and the page
+		// can then use what the host lacks. They move by hand, together with Wealthfolio.
+		{
+			matchFileNames: ['apps/vendor-spending/package.json'],
+			matchPackageNames: ['react', 'react-dom', '@tanstack/react-query', '@wealthfolio/**'],
+			enabled: false,
+		},
+		// Patches of the types stay; a newer minor or major would describe a React the host has not.
+		{
+			matchFileNames: ['apps/vendor-spending/package.json'],
+			matchPackageNames: ['@types/react', '@types/react-dom'],
+			matchUpdateTypes: ['major', 'minor'],
+			enabled: false,
+		},
 		{
 			description: 'The canon preset turns the whole @alxwlw scope off. These two packages are not moved by `stack sync`, so Renovate updates them; the library handles the keys of a rollout, so a person merges it',
 			matchPackageNames: ['@alxwlw/dokploy', '@alxwlw/stand'],

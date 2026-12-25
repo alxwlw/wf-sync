@@ -5,17 +5,18 @@
  * this reads the amount the bank charged: a dollar bill stays in dollars.
  */
 
-import { abs, add, type Dec, toNumber } from './decimal.ts';
-import type { Charge, Wealthfolio } from './wealthfolio.ts';
+import { type Dec, toNumber } from './decimal.ts';
+import {
+	countedAmount,
+	monthsBefore,
+	monthsBetween,
+	type SpendingRow,
+	spendingRows,
+	totalRow,
+} from './spending-table.ts';
+import type { Wealthfolio } from './wealthfolio.ts';
 
 const MONTHS_BACK = 11;
-
-interface Row {
-	name: string;
-	currency: string;
-	byMonth: Map<string, Dec>;
-	total: Dec;
-}
 
 export async function spendingReport(
 	wf: Pick<Wealthfolio, 'categories' | 'charges'>,
@@ -32,66 +33,36 @@ export async function spendingReport(
 	const family = categories.filter((c) => c.id === top.id || c.parentId === top.id);
 	const names = new Map(family.map((c) => [c.id, c.name]));
 
-	const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - MONTHS_BACK, 1));
+	const since = monthsBefore(now, MONTHS_BACK);
 	const charges = await wf.charges(
 		family.map((c) => c.id),
 		since,
 	);
-	const rows = new Map<string, Row>();
-	for (const charge of charges) addCharge(rows, names, top.name, charge);
-	if (!rows.size) return `${top.name}: no charges in ${MONTHS_BACK + 1} months`;
-	return format(top.name, [...rows.values()], now);
+	const rows = spendingRows(
+		charges.map((charge) => ({
+			name: names.get(charge.categoryId ?? '') ?? top.name,
+			month: charge.date.slice(0, 7),
+			...countedAmount(charge),
+		})),
+	);
+	if (!rows.length) return `${top.name}: no charges in ${MONTHS_BACK + 1} months`;
+	return format(top.name, rows, now);
 }
 
-function addCharge(
-	rows: Map<string, Row>,
-	names: Map<string, string>,
-	fallback: string,
-	charge: Charge,
-): void {
-	const name = names.get(charge.categoryId ?? '') ?? fallback;
-	// A foreign charge stays in the vendor's currency. In the card's own currency what left the
-	// card can differ from the bank's operation amount, and only the former matches the statement.
-	const { charged, original } = charge;
-	const foreign = original?.currency === charged.currency ? undefined : original;
-	const amount = abs(foreign?.amount ?? charged.amount);
-	const currency = foreign?.currency ?? charged.currency;
-	const month = charge.date.slice(0, 7);
-
-	const key = `${currency} ${name}`;
-	const row: Row = rows.get(key) ?? {
-		name,
-		currency,
-		byMonth: new Map<string, Dec>(),
-		total: '0',
-	};
-	row.byMonth.set(month, add(row.byMonth.get(month) ?? '0', amount));
-	row.total = add(row.total, amount);
-	rows.set(key, row);
-}
-
-function format(title: string, rows: Row[], now: Date): string {
+function format(title: string, rows: SpendingRow[], now: Date): string {
 	const seen = rows.flatMap((r) => [...r.byMonth.keys()]);
-	const months = monthsFrom(seen.sort()[0]!, now);
+	const months = monthsBetween(seen.sort()[0]!, now.toISOString().slice(0, 7));
 	const cells = (byMonth: Map<string, Dec>, total: Dec) => [
 		...months.map((m) => (byMonth.has(m) ? money(byMonth.get(m)!) : '-')),
 		money(total),
 	];
 
 	const table: string[][] = [['', '', ...months, 'Total']];
-	for (const currency of [...new Set(rows.map((r) => r.currency))].sort()) {
-		const group = rows
-			.filter((r) => r.currency === currency)
-			.sort((a, b) => toNumber(b.total) - toNumber(a.total));
+	for (const currency of new Set(rows.map((r) => r.currency))) {
+		const group = rows.filter((r) => r.currency === currency);
 		for (const r of group) table.push([r.name, currency, ...cells(r.byMonth, r.total)]);
-
-		const byMonth = new Map<string, Dec>();
-		let total: Dec = '0';
-		for (const r of group) {
-			for (const [m, v] of r.byMonth) byMonth.set(m, add(byMonth.get(m) ?? '0', v));
-			total = add(total, r.total);
-		}
-		table.push(['Total', currency, ...cells(byMonth, total)]);
+		const sum = totalRow('Total', group);
+		table.push([sum.name, currency, ...cells(sum.byMonth, sum.total)]);
 	}
 
 	const widths = table[0]!.map((_, i) => Math.max(...table.map((row) => row[i]!.length)));
@@ -103,14 +74,3 @@ function format(title: string, rows: Row[], now: Date): string {
 }
 
 const money = (v: Dec) => toNumber(v).toFixed(2);
-
-function monthsFrom(first: string, now: Date): string[] {
-	const months: string[] = [];
-	const last = now.toISOString().slice(0, 7);
-	const [year, month] = first.split('-').map(Number) as [number, number];
-	for (let i = 0; ; i++) {
-		const m = new Date(Date.UTC(year, month - 1 + i, 1)).toISOString().slice(0, 7);
-		months.push(m);
-		if (m >= last) return months;
-	}
-}
