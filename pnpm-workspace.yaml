@@ -3,19 +3,19 @@ packages:
 catalogs:
   dev:
     typescript: 7.1.2
-    oxlint: 1.98.0
+    oxlint: 1.99.0
     oxlint-tsgolint: 7.1.2000
-    oxfmt: 0.83.0
+    oxfmt: 0.84.0
     '@types/bun': 1.5.0
-    '@alxwlw/stack': 1.26.0
-    '@alxwlw/oxlint-config': 1.26.0
-    '@alxwlw/tsconfig': 1.26.0
+    '@alxwlw/stack': 1.27.0
+    '@alxwlw/oxlint-config': 1.27.0
+    '@alxwlw/tsconfig': 1.27.0
 minimumReleaseAgeExclude:
-  - '@alxwlw/oxlint-config@1.25.0 || 1.26.0'
-  - '@alxwlw/stack@1.25.0 || 1.26.0'
-  - '@alxwlw/tsconfig@1.25.0 || 1.26.0'
-  - '@alxwlw/repo-rules@1.25.0 || 1.26.0'
-  - '@alxwlw/stack-engine@1.25.0 || 1.26.0'
+  - '@alxwlw/oxlint-config@1.26.0 || 1.27.0'
+  - '@alxwlw/stack@1.26.0 || 1.27.0'
+  - '@alxwlw/tsconfig@1.26.0 || 1.27.0'
+  - '@alxwlw/repo-rules@1.26.0 || 1.27.0'
+  - '@alxwlw/stack-engine@1.26.0 || 1.27.0'
   - '@alxwlw/dokploy@0.1.0'
   - '@alxwlw/stand@0.1.0'
 # wf-sync: ccxt's postinstall only prints a banner; bufferutil is an optional native addon of ws.
