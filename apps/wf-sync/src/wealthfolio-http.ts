@@ -4,7 +4,7 @@ import type { Entry, HeldEntry } from './book.ts';
 import { chargeOf, ORIGINAL_AMOUNT, ORIGINAL_CURRENCY, SPENDING_TAXONOMY } from './charge.ts';
 import { abs, type Dec, neg, sign } from './decimal.ts';
 import { HttpError, request } from './http.ts';
-import { arr, errorMessage, path, str } from './json.ts';
+import { arr, errorMessage, num, path, str } from './json.ts';
 import type { Logger } from './log.ts';
 import {
 	type AccountData,
@@ -18,6 +18,7 @@ import {
 	AlreadyRecorded,
 	type Category,
 	type Charge,
+	type LastQuote,
 	type StoredAccount,
 	type StoredAsset,
 	type StoredPosition,
@@ -376,16 +377,15 @@ export class WealthfolioClient implements Wealthfolio {
 	}
 
 	// --- quotes -------------------------------------------------------------------
-	async lastQuotes(assetIds: string[]): Promise<Map<string, Date>> {
-		const latest = await this.call<Record<string, { quote?: { timestamp: string } | null }>>(
-			'POST',
-			'/market-data/quotes/latest',
-			{ assetIds },
-		);
-		const quotes = new Map<string, Date>();
+	async lastQuotes(assetIds: string[]): Promise<Map<string, LastQuote>> {
+		const latest = await this.call<
+			Record<string, { quote?: { timestamp: string; close?: unknown } | null }>
+		>('POST', '/market-data/quotes/latest', { assetIds });
+		const quotes = new Map<string, LastQuote>();
 		for (const id of assetIds) {
 			const quote = latest[id]?.quote;
-			if (quote) quotes.set(id, new Date(quote.timestamp));
+			if (quote)
+				quotes.set(id, { at: new Date(quote.timestamp), usd: num(quote.close) ?? Number.NaN });
 		}
 		return quotes;
 	}

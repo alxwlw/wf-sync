@@ -651,7 +651,7 @@ describe('the HTTP client', () => {
 
 		test('last quotes: an asset that never had one is missing', async () => {
 			answer({
-				a: { quote: { timestamp: '2026-10-01T00:00:00Z' } },
+				a: { quote: { timestamp: '2026-10-01T00:00:00Z', close: 1.5e-7 } },
 				b: { quote: null },
 				d: { quote: { timestamp: 'soon' } },
 			});
@@ -659,8 +659,9 @@ describe('the HTTP client', () => {
 			const quotes = await client().lastQuotes(['a', 'b', 'c', 'd']);
 
 			expect([...quotes.keys()]).toEqual(['a', 'd']);
-			expect(quotes.get('a')).toEqual(new Date('2026-10-01T00:00:00Z'));
-			expect(quotes.get('d')?.getTime()).toBeNaN();
+			expect(quotes.get('a')).toEqual({ at: new Date('2026-10-01T00:00:00Z'), usd: 1.5e-7 });
+			expect(quotes.get('d')?.at.getTime()).toBeNaN();
+			expect(quotes.get('d')?.usd).toBeNaN();
 			expect(bodies()).toEqual([{ assetIds: ['a', 'b', 'c', 'd'] }]);
 		});
 

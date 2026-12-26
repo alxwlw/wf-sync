@@ -120,7 +120,7 @@ describe('state commits', () => {
 	test('an audit that switches nothing saves nothing', async () => {
 		const { cfg, state } = own('audit-quoted');
 		state.assets.QUOTED = { id: 'quoted', mode: 'MARKET', createdAt: 0 };
-		wf.quotes.set('quoted', NOW);
+		wf.quotes.set('quoted', { at: NOW, usd: 1 });
 		const save = spyOn(state, 'save');
 
 		await engine(cfg, state).run([]);
@@ -193,7 +193,7 @@ describe('state commits', () => {
 		const { cfg, state } = own('stale');
 		state.assets.OLD = { id: 'old', mode: 'MARKET', createdAt: 0 };
 		const fourDaysAgo = NOW.getTime() - 4 * 86_400_000;
-		wf.quotes.set('old', new Date(fourDaysAgo - 1));
+		wf.quotes.set('old', { at: new Date(fourDaysAgo - 1), usd: 1 });
 		const warn = spyOn(log, 'warn');
 
 		try {

@@ -11,7 +11,7 @@ import { type Connector, resolveConnector } from './connectors/base.ts';
 import type { Dec } from './decimal.ts';
 import { errorMessage } from './json.ts';
 import type { Logger } from './log.ts';
-import { type AccountData, trackingMode } from './models.ts';
+import { type AccountData, type Position, type QuoteMode, trackingMode } from './models.ts';
 import {
 	awaitingReview,
 	changedModes,
@@ -20,12 +20,15 @@ import {
 	newAssetMode,
 	type PriceSource,
 	reviewQuotes,
+	startMode,
+	type Valuation,
 	type ValuedSnapshot,
 	valueHoldings,
 } from './pricing.ts';
 import type { AssetState, State } from './state.ts';
 import {
 	AlreadyRecorded,
+	type LastQuote,
 	type StoredAccount,
 	type StoredAsset,
 	type StoredPosition,
@@ -140,7 +143,7 @@ export class SyncEngine {
 		// before anything is said or written about them.
 		if (!opts.dryRun) {
 			if (valuation.snapshots.some((s) => s.holdings.positions.length)) await this.takeModes();
-			await this.auditMarketAssets();
+			await this.auditMarketAssets(valuation);
 		}
 		for (const [name, valued] of leftOut) this.logLeftOut(name, valued, valuation.prices);
 
@@ -162,7 +165,7 @@ export class SyncEngine {
 					if (a.holdings) {
 						const holdings: StoredPosition[] = [];
 						for (const p of a.holdings.positions) {
-							const asset = await this.ensureAsset(p.symbol, p.name);
+							const asset = await this.ensureAsset(p, startMode(p, valuation.prices, this.config));
 							if (asset.mode === 'MARKET') touchedMarketAssets.add(asset.id);
 							holdings.push({ assetId: asset.id, symbol: p.symbol, quantity: p.quantity });
 						}
@@ -189,11 +192,7 @@ export class SyncEngine {
 
 		// 4. prices: push our quotes for MANUAL assets, ask Wealthfolio to refresh MARKET ones
 		for (const { symbol, assetId, usd } of manualQuotes(valuation.prices, this.state.assets)) {
-			try {
-				await this.wf.putQuote(assetId, usd, today);
-			} catch (e) {
-				this.log.warn(`Could not save manual quote for ${symbol}: ${errorMessage(e)}`);
-			}
+			await this.putQuote(symbol, assetId, usd, today);
 		}
 		if (touchedMarketAssets.size) {
 			await this.wf
@@ -265,7 +264,8 @@ export class SyncEngine {
 		}
 	}
 
-	private async ensureAsset(symbol: string, name?: string): Promise<AssetState> {
+	/** `mode` is for an asset Wealthfolio does not have yet. */
+	private async ensureAsset({ symbol, name }: Position, mode: QuoteMode): Promise<AssetState> {
 		const cached = this.state.assets[symbol];
 		const stored = await this.storedAssets();
 		if (cached && stored.some((x) => x.id === cached.id)) return cached;
@@ -281,7 +281,6 @@ export class SyncEngine {
 			this.state.assets[symbol] = s;
 			return s;
 		}
-		const mode = newAssetMode(symbol, this.config);
 		const created = await this.wf.createAsset(symbol, name, mode);
 		stored.push(created);
 		const s: AssetState = { id: created.id, mode, createdAt: this.world.now().getTime() };
@@ -342,10 +341,12 @@ export class SyncEngine {
 	/**
 	 * MARKET assets listed in `manual_symbols`, and those Wealthfolio has never managed to price
 	 * (e.g. a token Yahoo doesn't list), are switched to MANUAL so wf-sync's own prices are used.
+	 * So are those whose quote is far from the price of the coin: the market data goes by symbol and has
+	 * found another coin.
 	 * An asset that had quotes and merely went stale (provider outage, server down) is left alone.
 	 * It goes by the modes of the state, so it runs after those of Wealthfolio are taken.
 	 */
-	private async auditMarketAssets(): Promise<void> {
+	private async auditMarketAssets({ prices, allPrices }: Valuation): Promise<void> {
 		const now = this.world.now();
 		let switched = false;
 		try {
@@ -355,14 +356,14 @@ export class SyncEngine {
 
 			const due = awaitingReview(this.state.assets, this.config, now);
 			if (!due.length) return;
-			let quotes: Map<string, Date>;
+			let quotes: Map<string, LastQuote>;
 			try {
 				quotes = await this.wf.lastQuotes(due.map(([, a]) => a.id));
 			} catch (e) {
 				this.log.warn(`Could not read latest quotes: ${errorMessage(e)}`);
 				return;
 			}
-			for (const finding of reviewQuotes(due, quotes, now)) {
+			for (const finding of reviewQuotes(due, quotes, allPrices, now)) {
 				const { symbol } = finding;
 				if (finding.kind === 'stale') {
 					this.log.warn(
@@ -370,11 +371,29 @@ export class SyncEngine {
 					);
 					continue;
 				}
-				const reason = 'no market quotes from Wealthfolio providers';
+				let reason = 'no market quotes from Wealthfolio providers';
+				if (finding.kind === 'another-coin') {
+					const { asset, quoted, usd } = finding;
+					// A MANUAL asset keeps its last quote. Dust gets none at the end of the pass, so without
+					// this one it would count at the quote of the other coin once its source has no price.
+					if (!prices.has(symbol) && !(await this.putQuote(symbol, asset.id, usd, now))) continue;
+					reason = `its market quote of $${quoted} is far from its price of $${usd}`;
+				}
 				if (await this.switchToManual(symbol, finding.asset, reason)) switched = true;
 			}
 		} finally {
 			if (switched) this.state.save();
+		}
+	}
+
+	/** False when Wealthfolio refused. */
+	private async putQuote(symbol: string, assetId: string, usd: number, at: Date): Promise<boolean> {
+		try {
+			await this.wf.putQuote(assetId, usd, at);
+			return true;
+		} catch (e) {
+			this.log.warn(`Could not save manual quote for ${symbol}: ${errorMessage(e)}`);
+			return false;
 		}
 	}
 
@@ -459,16 +478,18 @@ export class SyncEngine {
 
 	private logLeftOut(
 		account: string,
-		{ dust, unpriced }: ValuedSnapshot,
+		{ holdings, dust, unpriced }: ValuedSnapshot,
 		prices: Map<string, number>,
 	): void {
 		for (const { symbol, quantity, usd } of dust) {
 			this.log.debug(`${account}: dust ${quantity} ${symbol} (~$${usd.toFixed(2)}) skipped`);
 		}
-		for (const symbol of unpriced) {
+		for (const p of holdings.positions) {
+			const { symbol } = p;
+			if (!unpriced.includes(symbol)) continue;
 			// A MARKET asset may still be priced by Wealthfolio (Yahoo). A MANUAL one is quoted with the
 			// price another account gave in this pass, and without one keeps its last quote.
-			const mode = this.state.assets[symbol]?.mode ?? newAssetMode(symbol, this.config);
+			const mode = this.state.assets[symbol]?.mode ?? startMode(p, prices, this.config);
 			const outlook =
 				mode !== 'MANUAL'
 					? 'relying on Wealthfolio market data'

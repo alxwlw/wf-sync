@@ -11,6 +11,7 @@ import {
 	newAssetMode,
 	type PricingRules,
 	reviewQuotes,
+	startMode,
 	valueHoldings,
 } from '../src/pricing.ts';
 import type { AssetState } from '../src/state.ts';
@@ -103,6 +104,18 @@ describe('the order of price sources', () => {
 			['binance'],
 		);
 		expect(got.usd).toEqual({ AAA: 5, BBB: 7, CCC: 5 });
+	});
+
+	test('a token known by its contract is not priced by a symbol it may share with another coin', async () => {
+		const got = await price(
+			[held('AAA', { priceRef: 'ethereum:0xa' }), held('BBB', { priceRef: 'ethereum:0xb' })],
+			{
+				coins: { 'ethereum:0xb': { usd: 5 } },
+				tickers: { binance: { 'AAA/USDT': 0.9, 'BBB/USDT': 0.9 } },
+			},
+			['binance'],
+		);
+		expect(got).toEqual({ usd: { BBB: 5 }, asked: ['coins ethereum:0xa,ethereum:0xb'] });
 	});
 
 	test("the position's own exchange is asked first, then the list", async () => {
@@ -214,6 +227,23 @@ describe('what an account holds', () => {
 		expect(got.prices).toEqual(new Map([['AAA', 3]]));
 	});
 
+	test('every price found for a coin is told, that of dust too', async () => {
+		const got = await value([
+			snapshot([held('aaa', { quantity: '0.1', priceUsd: 2 }), held('NIL')]),
+			snapshot([held('AAA', { quantity: '10', priceUsd: 3 })]),
+		]);
+		expect(got.allPrices).toEqual(new Map([['AAA', [2, 3]]]));
+	});
+
+	test('the assumed price of a stablecoin and a price of zero are not told', async () => {
+		const got = await value(
+			[snapshot([held('USDC', { priceUsd: 0.2 }), held('AAA', { priceRef: 'coingecko:a' })])],
+			{ stablecoinsAsCash: false },
+			{ coins: { 'coingecko:a': { usd: 0 } } },
+		);
+		expect(got.allPrices).toEqual(new Map());
+	});
+
 	test('the first price of a coin is its price in every account', async () => {
 		const got = await value([
 			snapshot([held('AAA', { priceUsd: 2 })]),
@@ -286,6 +316,7 @@ describe('quote mode and quote terms', () => {
 	const DAY = 24 * HOUR;
 	const ago = (ms: number) => new Date(now.getTime() - ms);
 	const market = (id: string): AssetState => ({ id, mode: 'MARKET', createdAt: 0 });
+	const quote = (age: number, usd = 1) => ({ at: ago(age), usd });
 	const listing = (...manualSymbols: string[]): PricingRules => ({
 		minValueUsd: 1,
 		stablecoinsAsCash: true,
@@ -334,7 +365,8 @@ describe('quote mode and quote terms', () => {
 				['SILENT', silent],
 				['QUOTED', market('quoted')],
 			],
-			new Map([['quoted', ago(HOUR)]]),
+			new Map([['quoted', quote(HOUR)]]),
+			new Map(),
 			now,
 		);
 
@@ -351,9 +383,10 @@ describe('quote mode and quote terms', () => {
 				['OLD', market('old')],
 			],
 			new Map([
-				['edge', ago(4 * DAY)],
-				['old', last],
+				['edge', quote(4 * DAY)],
+				['old', { at: last, usd: 1 }],
 			]),
+			new Map(),
 			now,
 		);
 
@@ -361,9 +394,51 @@ describe('quote mode and quote terms', () => {
 	});
 
 	test('a quote with an unreadable time is a quote, and never stale', () => {
-		const found = reviewQuotes([['ODD', market('odd')]], new Map([['odd', new Date(NaN)]]), now);
+		const found = reviewQuotes(
+			[['ODD', market('odd')]],
+			new Map([['odd', { at: new Date(NaN), usd: 1 }]]),
+			new Map(),
+			now,
+		);
 
 		expect(found).toEqual([]);
+	});
+
+	/** What is said about one coin with this market quote and these prices of its own. */
+	const compared = (last: { at: Date; usd: number }, ...own: number[]) =>
+		reviewQuotes([['AAA', market('a')]], new Map([['a', last]]), new Map([['AAA', own]]), now);
+
+	test('a quote more than three times off the price of the coin is of another coin', () => {
+		expect(compared(quote(HOUR, 3), 1)).toEqual([]);
+		expect(compared(quote(HOUR, 1), 3)).toEqual([]);
+		expect(compared(quote(HOUR, 3.01), 1)).toEqual([
+			{ kind: 'another-coin', symbol: 'AAA', asset: market('a'), quoted: 3.01, usd: 1 },
+		]);
+		expect(compared(quote(HOUR, 1), 3.01)).toEqual([
+			{ kind: 'another-coin', symbol: 'AAA', asset: market('a'), quoted: 1, usd: 3.01 },
+		]);
+	});
+
+	test('one price near the quote is enough to trust it', () => {
+		expect(compared(quote(HOUR, 0.9), 1e-9, 0.91)).toEqual([]);
+	});
+
+	test('a quote is not compared without a price, without a value or when it is stale', () => {
+		expect(compared(quote(HOUR, 9))).toEqual([]);
+		expect(compared(quote(HOUR, NaN), 1)).toEqual([]);
+		expect(compared(quote(4 * DAY + 1, 9), 1).map((f) => f.kind)).toEqual(['stale']);
+	});
+
+	test('a token nobody prices by its contract starts as MANUAL, any other coin as the list says', () => {
+		const token = held('AAA', { priceRef: 'ethereum:0xa' });
+		const start = (p: Position, prices: [string, number][] = [], rules = listing()) =>
+			startMode(p, new Map(prices), rules);
+
+		expect(start(token)).toBe('MANUAL');
+		expect(start(token, [['AAA', 2]])).toBe('MARKET');
+		expect(start(held('AAA', { priceRef: 'coingecko:a' }))).toBe('MARKET');
+		expect(start(held('AAA'))).toBe('MARKET');
+		expect(start(held('AAA'), [['AAA', 2]], listing('AAA'))).toBe('MANUAL');
 	});
 
 	test('a coin in manual_symbols starts as MANUAL, any other as MARKET', () => {

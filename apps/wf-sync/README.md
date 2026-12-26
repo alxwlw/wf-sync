@@ -197,6 +197,13 @@ If its providers return no quote at all within 6 hours (an obscure token), wf-sy
 and Bitcoin, public exchange tickers (no keys) otherwise. When wf-sync finds no price either, it writes
 nothing and the asset keeps its last quote. An asset that had quotes and only went stale is left alone
 and logged.
+
+Market data and exchange tickers go by symbol, and a worthless token can share its symbol with a coin that
+trades. So a wallet token is priced by its contract only: Zerion's price, then DefiLlama's. A new token that
+neither of them prices starts as `MANUAL`, without a quote. An asset whose market quote is more than 3 times
+above or below every price wf-sync has for the coin is switched to `MANUAL`, dust included; this check, too,
+starts 6 hours after the asset was created. Quotes of earlier days stay in the history.
+
 Symbols in `pricing.manual_symbols` are priced by wf-sync from the start (WBT is not on Yahoo). A symbol added
 to the list later is switched on the first run after a restart (the config is read at start), and market quotes
 of earlier days stay in its history. Taking a symbol off the list does not switch it back; you can switch it
@@ -328,6 +335,9 @@ does not read it, except two names that belong to `original`: do not use `operat
   holds more than they show.
 - **Protocol positions can overlap.** A receipt token in the wallet (Aave's aToken, say) counts beside its
   deposit. Debt isn't subtracted.
+- **One symbol is one asset.** If an exchange holds a coin and a wallet holds another one under the same
+  symbol, both are valued at one price. A worthless one is normally dropped as dust; on a run when neither
+  Zerion nor DefiLlama has its price it is not.
 - **Unverified tokens** that have a price show with part of their contract in the symbol
   (`SOL-USDC-8HOQNE`), so a fake USDT can't count as cash. Their value is whatever Zerion reports.
 

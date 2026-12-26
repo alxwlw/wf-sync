@@ -276,7 +276,7 @@ describe('prices in a pass', () => {
 	test('a coin added to manual_symbols later is switched on the next run', async () => {
 		config.pricing = { manualSymbols: ['WBT'], exchanges: [] };
 		known('WBT', 0);
-		wf.quotes.set('id-WBT', NOW);
+		wf.quotes.set('id-WBT', { at: NOW, usd: 30 });
 
 		await pass(account('Wallet', { symbol: 'WBT', quantity: '2', priceUsd: 30 }));
 
@@ -369,6 +369,93 @@ describe('prices in a pass', () => {
 
 		expect(wf.calls).not.toContain('setQuoteMode');
 		expect(state.assets.WBT!.mode).toBe('MANUAL');
+	});
+
+	/** A token as a wallet returns it: many of it, known by its contract. */
+	const token = (more: Partial<Position> = {}): Position => ({
+		symbol: 'TKN',
+		quantity: '400000',
+		priceRef: 'ethereum:0xc0de',
+		...more,
+	});
+	/** A MARKET asset for that token, due for review, with the quote of a dearer coin of that symbol. */
+	const quotedAsAnother = () => {
+		known('TKN', 7 * HOUR);
+		wf.quotes.set('id-TKN', { at: NOW, usd: 0.9 });
+	};
+
+	test('a token nobody prices by its contract is not left to the market quote of its symbol', async () => {
+		await pass(account('Wallet', token()));
+
+		expect(coin('TKN').mode).toBe('MANUAL');
+		expect(saved('TKN')).toBe('MANUAL');
+		expect(wf.refreshed).toEqual([]);
+		expect(warnings).toEqual([
+			'Wallet: no USD price found for TKN; it is priced by wf-sync, so it gets no new quote',
+		]);
+	});
+
+	test('a token priced by its source starts as MARKET', async () => {
+		await pass(account('Wallet', token({ priceUsd: 2 })));
+
+		expect(coin('TKN').mode).toBe('MARKET');
+	});
+
+	test('a coin quoted as another one is switched to its own price', async () => {
+		quotedAsAnother();
+
+		await pass(account('Wallet', token({ priceUsd: 0.001 })));
+
+		expect(saved('TKN')).toBe('MANUAL');
+		expect(coin('TKN').mode).toBe('MANUAL');
+		expect(wf.prices).toEqual([{ assetId: 'id-TKN', usd: 0.001, at: NOW }]);
+		expect(wf.refreshed).toEqual([]);
+		expect(infos).toContain(
+			'TKN: its market quote of $0.9 is far from its price of $0.001 — switched to wf-sync prices (MANUAL)',
+		);
+	});
+
+	test('dust quoted as another coin gets its own price before the switch, so it never counts at that quote', async () => {
+		quotedAsAnother();
+
+		await pass(account('Wallet', token({ priceUsd: 1e-9 })));
+
+		expect(wf.snapshots[0]!.positions).toEqual([]);
+		expect(wf.prices).toEqual([{ assetId: 'id-TKN', usd: 1e-9, at: NOW }]);
+		expect(wf.calls.filter((c) => c === 'putQuote' || c === 'setQuoteMode')).toEqual([
+			'putQuote',
+			'setQuoteMode',
+		]);
+		expect(saved('TKN')).toBe('MANUAL');
+	});
+
+	test('dust whose price could not be saved stays MARKET and is tried on the next pass', async () => {
+		quotedAsAnother();
+		wf.failing.add('putQuote');
+
+		await pass(account('Wallet', token({ priceUsd: 1e-9 })));
+
+		expect(state.assets.TKN!.mode).toBe('MARKET');
+		expect(wf.calls).not.toContain('setQuoteMode');
+		expect(warnings).toEqual(['Could not save manual quote for TKN: putQuote failed']);
+
+		wf.failing.clear();
+		await pass(account('Wallet', token({ priceUsd: 1e-9 })));
+
+		expect(saved('TKN')).toBe('MANUAL');
+	});
+
+	test('a coin one account prices like the market stays MARKET', async () => {
+		quotedAsAnother();
+
+		await pass(
+			account('Wallet', token({ priceUsd: 1e-9 })),
+			account('Exchange', { symbol: 'TKN', quantity: '10', priceUsd: 0.91 }),
+		);
+
+		expect(state.assets.TKN!.mode).toBe('MARKET');
+		expect(wf.calls).not.toContain('setQuoteMode');
+		expect(wf.prices).toEqual([]);
 	});
 
 	test('a dry run switches nothing', async () => {

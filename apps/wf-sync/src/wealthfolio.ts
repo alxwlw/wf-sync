@@ -22,6 +22,11 @@ export interface StoredAsset {
 	mode: QuoteMode;
 }
 
+export interface LastQuote {
+	at: Date;
+	usd: number;
+}
+
 export interface StoredPosition {
 	assetId: string;
 	symbol: string;
@@ -71,8 +76,8 @@ export interface Wealthfolio {
 	assets(): Promise<StoredAsset[]>;
 	createAsset(symbol: string, name: string | undefined, mode: QuoteMode): Promise<StoredAsset>;
 	setQuoteMode(assetId: string, mode: QuoteMode): Promise<void>;
-	/** Time of the last quote. An asset that never had one is not in the map. */
-	lastQuotes(assetIds: string[]): Promise<Map<string, Date>>;
+	/** An asset that never had a quote is not in the map. */
+	lastQuotes(assetIds: string[]): Promise<Map<string, LastQuote>>;
 	putQuote(assetId: string, usd: number, at: Date): Promise<void>;
 	/** Asks for market quotes; does not wait for them. */
 	refreshQuotes(assetIds: string[]): Promise<void>;

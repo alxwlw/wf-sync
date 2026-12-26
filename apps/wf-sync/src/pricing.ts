@@ -6,6 +6,10 @@
  *
  * Order: USD stablecoins = 1 → the source's own price → DefiLlama by coin id / contract
  * → public exchange tickers on the holding's own exchange, then others.
+ *
+ * A token known by its contract stops before the tickers: they go by symbol, and a worthless token
+ * may share its symbol with a coin that trades. Wealthfolio's market data goes by symbol too, so a
+ * quote far from the price of the coin is taken for another coin's.
  */
 
 import type { Config } from './config.ts';
@@ -13,7 +17,7 @@ import { type Dec, fromFixed, isZero, toFixed, toNumber } from './decimal.ts';
 import { HoldingsSnapshot, type Position, type QuoteMode } from './models.ts';
 import type { AssetState } from './state.ts';
 import { isUsdStable } from './symbols.ts';
-import type { StoredAsset } from './wealthfolio.ts';
+import type { LastQuote, StoredAsset } from './wealthfolio.ts';
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -22,6 +26,8 @@ const DAY_MS = 24 * HOUR_MS;
 export const FIRST_QUOTE_WAIT_MS = 6 * HOUR_MS;
 /** A market quote older than this is reported. The asset stays with Wealthfolio: a provider outage is not a reason to switch. */
 const STALE_QUOTE_MS = 4 * DAY_MS;
+/** A market quote this many times above or below the price of the coin is another coin's. */
+const ANOTHER_COIN_FACTOR = 3;
 
 /** USD prices as the outside world gives them. Neither call fails: what could not be read is logged and left out. */
 export interface PriceSource {
@@ -53,6 +59,11 @@ export interface Valuation {
 	snapshots: ValuedSnapshot[];
 	/** Symbol → USD: the first price found for it. Dust sets no price. */
 	prices: Map<string, number>;
+	/**
+	 * Symbol → USD: every price found for it, dust included. Without the 1 that a stablecoin is taken
+	 * for and without zeros: neither says what the coin trades at.
+	 */
+	allPrices: Map<string, number[]>;
 }
 
 /** What each account holds once stablecoins, dust and prices are settled. The snapshots passed in are not changed. */
@@ -69,7 +80,32 @@ export async function valueHoldings(
 		// Counted now, with the prices known by this account.
 		return { ...account, totalUsd: valueUsd(account.holdings, prices) };
 	});
-	return { snapshots: valued, prices };
+	return { snapshots: valued, prices, allPrices: bySymbol(found) };
+}
+
+function bySymbol(found: Map<Position, number>): Map<string, number[]> {
+	const out = new Map<string, number[]>();
+	for (const [p, usd] of found) {
+		const symbol = p.symbol.toUpperCase();
+		if (usd <= 0 || isUsdStable(symbol)) continue;
+		out.set(symbol, [...(out.get(symbol) ?? []), usd]);
+	}
+	return out;
+}
+
+/** Known by its contract, not by its symbol. */
+const isToken = (p: Position) => p.priceRef !== undefined && !p.priceRef.startsWith('coingecko:');
+
+/**
+ * The quote mode a position's asset is created with. A token nobody prices by its contract starts as
+ * MANUAL: the market would quote it as whatever coin trades under its symbol.
+ */
+export function startMode(
+	p: Position,
+	prices: Map<string, number>,
+	rules: PricingRules,
+): QuoteMode {
+	return isToken(p) && !prices.has(p.symbol) ? 'MANUAL' : newAssetMode(p.symbol, rules);
 }
 
 export function newAssetMode(symbol: string, rules: PricingRules): QuoteMode {
@@ -121,20 +157,34 @@ function isListedManual(symbol: string, rules: PricingRules): boolean {
 
 export type QuoteFinding =
 	| { kind: 'never-quoted'; symbol: string; asset: AssetState }
+	/** `usd` is the price of the coin itself. */
+	| { kind: 'another-coin'; symbol: string; asset: AssetState; quoted: number; usd: number }
 	| { kind: 'stale'; symbol: string; last: Date };
 
 export function reviewQuotes(
 	due: [symbol: string, asset: AssetState][],
-	lastQuotes: Map<string, Date>,
+	lastQuotes: Map<string, LastQuote>,
+	allPrices: Map<string, number[]>,
 	now: Date,
 ): QuoteFinding[] {
 	return due.flatMap(([symbol, asset]): QuoteFinding[] => {
 		const last = lastQuotes.get(asset.id);
 		if (!last) return [{ kind: 'never-quoted', symbol, asset }];
 		// An unreadable time is NaN: never stale.
-		return now.getTime() - last.getTime() > STALE_QUOTE_MS ? [{ kind: 'stale', symbol, last }] : [];
+		if (now.getTime() - last.at.getTime() > STALE_QUOTE_MS)
+			return [{ kind: 'stale', symbol, last: last.at }];
+		// An unreadable quote is NaN: never far. One price near the quote is enough: the coin itself is
+		// held too.
+		const own = allPrices.get(symbol) ?? [];
+		const [usd] = own;
+		return usd !== undefined && own.every((price) => isFar(last.usd, price))
+			? [{ kind: 'another-coin', symbol, asset, quoted: last.usd, usd }]
+			: [];
 	});
 }
+
+const isFar = (quoted: number, usd: number) =>
+	quoted > usd * ANOTHER_COIN_FACTOR || quoted * ANOTHER_COIN_FACTOR < usd;
 
 /** The quotes wf-sync writes itself. */
 export function manualQuotes(
@@ -191,6 +241,7 @@ async function priceAll(
 			out.set(p, coin.usd);
 			continue;
 		}
+		if (isToken(p)) continue;
 		const usd = await fromExchanges(p.symbol, p.priceExchange);
 		if (usd !== undefined) out.set(p, usd);
 	}

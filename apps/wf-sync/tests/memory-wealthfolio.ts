@@ -13,6 +13,7 @@ import {
 	AlreadyRecorded,
 	type Category,
 	type Charge,
+	type LastQuote,
 	type StoredAccount,
 	type StoredAsset,
 	type StoredPosition,
@@ -40,8 +41,8 @@ export class MemoryWealthfolio implements Wealthfolio {
 		entry: Entry;
 	}[] = [];
 	readonly coins: (StoredAsset & { name?: string })[] = [];
-	/** Asset id → time of its last quote. */
-	readonly quotes = new Map<string, Date>();
+	/** Asset id → its last quote. */
+	readonly quotes = new Map<string, LastQuote>();
 	/** Prices wf-sync has put. */
 	readonly prices: { assetId: string; usd: number; at: Date }[] = [];
 	/** Asset ids of every refresh asked for. */
@@ -173,13 +174,13 @@ export class MemoryWealthfolio implements Wealthfolio {
 		if (coin) coin.mode = mode;
 	}
 
-	async lastQuotes(assetIds: string[]): Promise<Map<string, Date>> {
+	async lastQuotes(assetIds: string[]): Promise<Map<string, LastQuote>> {
 		this.calls.push('lastQuotes');
 		this.refuse('lastQuotes');
-		const quotes = new Map<string, Date>();
+		const quotes = new Map<string, LastQuote>();
 		for (const id of assetIds) {
-			const at = this.quotes.get(id);
-			if (at) quotes.set(id, structuredClone(at));
+			const quote = this.quotes.get(id);
+			if (quote) quotes.set(id, structuredClone(quote));
 		}
 		return quotes;
 	}

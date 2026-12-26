@@ -7,7 +7,7 @@
  *   address | addresses   — 0x… or base58 Solana addresses (one Wealthfolio account each)
  *
  * Zerion's trash filter takes out most airdropped spam. Of what gets past it, only an unverified
- * token with no price is dropped here: a verified one stays for the engine to price.
+ * token with no price is dropped here: a verified one stays for the engine to price, by its contract.
  * Debt is not counted: a Holdings account has no negative quantities.
  */
 
@@ -17,7 +17,16 @@ import { type AccountData, HoldingsSnapshot } from '../models.ts';
 import { Connector } from './base.ts';
 
 const API = 'https://api.zerion.io/v1';
-const UNWRAPPED: Record<string, string> = { WETH: 'ETH', WBTC: 'BTC', WSOL: 'SOL' };
+const UNWRAPPED = new Map([
+	['WETH', 'ETH'],
+	['WBTC', 'BTC'],
+	['WSOL', 'SOL'],
+]);
+/** The chains DefiLlama calls by another name. */
+const LLAMA_CHAINS = new Map([
+	['binance-smart-chain', 'bsc'],
+	['zksync-era', 'era'],
+]);
 
 const isEvmAddress = (a: string) => /^0x[0-9a-fA-F]{40}$/.test(a);
 const isSolanaAddress = (a: string) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(a);
@@ -80,7 +89,14 @@ export class ZerionConnector extends Connector {
 
 		const priceUsd = num(path(a, 'price'));
 		if (path(a, 'fungible_info', 'flags', 'verified') === true) {
-			holdings.addPosition({ symbol: UNWRAPPED[symbol] ?? symbol, quantity, priceUsd });
+			const unwrapped = UNWRAPPED.get(symbol);
+			holdings.addPosition({
+				symbol: unwrapped ?? symbol,
+				quantity,
+				priceUsd,
+				// Unwrapped, it is the coin the exchanges trade under that symbol.
+				priceRef: unwrapped ? undefined : priceRef(item),
+			});
 		} else if (priceUsd) {
 			// Anyone can deploy a token named USDT or ETH: without the contract in its symbol it
 			// would count as cash or add to the real coin. LP tokens are unverified too, so these stay.
@@ -94,7 +110,8 @@ export class ZerionConnector extends Connector {
 	}
 }
 
-function contractTag(item: unknown): string {
+/** A native coin has no contract. */
+function contractOf(item: unknown): { chain?: string; contract?: string } {
 	const chain = str(path(item, 'relationships', 'chain', 'data', 'id'));
 	const implementations = arr(path(item, 'attributes', 'fungible_info', 'implementations'));
 	const contract = str(
@@ -103,5 +120,15 @@ function contractTag(item: unknown): string {
 			'address',
 		),
 	);
+	return { chain, contract };
+}
+
+function priceRef(item: unknown): string | undefined {
+	const { chain, contract } = contractOf(item);
+	return chain && contract ? `${LLAMA_CHAINS.get(chain) ?? chain}:${contract}` : undefined;
+}
+
+function contractTag(item: unknown): string {
+	const { chain, contract } = contractOf(item);
 	return contract?.replace(/^0x/, '').slice(0, 6) ?? chain ?? 'unknown';
 }
