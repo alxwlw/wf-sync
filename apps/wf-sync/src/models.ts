@@ -28,6 +28,8 @@ export interface Position {
 	/**
 	 * DefiLlama coin id used when Wealthfolio can't price the asset itself:
 	 * "coingecko:bitcoin", "ethereum:0xa0b8…", "solana:<mint>".
+	 * One with a contract is a token, and another coin may trade under its symbol: no exchange is
+	 * asked for its price then.
 	 */
 	priceRef?: string;
 	/** Exchange id whose public ticker is the most natural price source. */

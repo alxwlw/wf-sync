@@ -16,7 +16,7 @@ interface Given {
 	categories?: Category[];
 	/** Present and undefined → no base currency is chosen. */
 	baseCurrency?: string | undefined;
-	quoted?: { assetId: string; at: Date }[];
+	quoted?: { assetId: string; at: Date; usd: number }[];
 }
 
 interface Opened {
@@ -33,7 +33,7 @@ function openMemory(): Opened {
 		seed(given) {
 			wf.categoryList.push(...(given.categories ?? []));
 			if ('baseCurrency' in given) wf.baseCurrency = given.baseCurrency;
-			for (const q of given.quoted ?? []) wf.quotes.set(q.assetId, q.at);
+			for (const q of given.quoted ?? []) wf.quotes.set(q.assetId, { at: q.at, usd: q.usd });
 		},
 		baseCurrency: () => wf.baseCurrency,
 	};
@@ -54,7 +54,7 @@ function openHttp(): Opened {
 				db.categories.push({ id: c.id, name: c.name, parentId: c.parentId ?? null });
 			if ('baseCurrency' in given) db.settings.baseCurrency = given.baseCurrency;
 			for (const q of given.quoted ?? [])
-				db.latest[q.assetId] = { quote: { timestamp: q.at.toISOString() } };
+				db.latest[q.assetId] = { quote: { timestamp: q.at.toISOString(), close: q.usd } };
 		},
 		baseCurrency: () => server.db.settings.baseCurrency,
 	};
@@ -323,8 +323,10 @@ describe.each([
 	});
 
 	test('last quotes hold only the assets that had one', async () => {
-		opened.seed({ quoted: [{ assetId: 'quoted', at: later }] });
-		expect(await wf.lastQuotes(['quoted', 'silent'])).toEqual(new Map([['quoted', later]]));
+		opened.seed({ quoted: [{ assetId: 'quoted', at: later, usd: 2.5 }] });
+		expect(await wf.lastQuotes(['quoted', 'silent'])).toEqual(
+			new Map([['quoted', { at: later, usd: 2.5 }]]),
+		);
 	});
 
 	test('categories are listed with their parents', async () => {
@@ -489,7 +491,7 @@ describe('MemoryWealthfolio alone', () => {
 		const put = rule('r1', 'Market', 'cat_fun');
 		const at = new Date(later);
 		wf.categoryList.push({ id: 'cat_fun', name: 'Fun' });
-		wf.quotes.set('asset1', new Date(later));
+		wf.quotes.set('asset1', { at: new Date(later), usd: 2 });
 		await wf.addEntries('acc1', card, [passed]);
 		await wf.saveSnapshot('acc1', [position], cash);
 		await wf.refreshQuotes(asked);
@@ -505,7 +507,7 @@ describe('MemoryWealthfolio alone', () => {
 		put.pattern = 'other';
 		at.setTime(0);
 		(await wf.categories())[0]!.name = 'Changed';
-		(await wf.lastQuotes(['asset1'])).get('asset1')!.setTime(0);
+		(await wf.lastQuotes(['asset1'])).get('asset1')!.at.setTime(0);
 
 		expect(wf.entries[0]!.entry).toMatchObject({ operation: { original: { amount: '-4' } } });
 		expect(wf.snapshots[0]!.positions[0]!.quantity).toBe('10');
@@ -514,6 +516,6 @@ describe('MemoryWealthfolio alone', () => {
 		expect(wf.rules[0]!.pattern).toBe('Market');
 		expect(wf.prices[0]!.at).toEqual(later);
 		expect(wf.categoryList[0]!.name).toBe('Fun');
-		expect(wf.quotes.get('asset1')).toEqual(later);
+		expect(wf.quotes.get('asset1')).toEqual({ at: later, usd: 2 });
 	});
 });

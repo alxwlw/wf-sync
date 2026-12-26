@@ -250,6 +250,23 @@ describe('zerion', () => {
 		expect(acc!.holdings!.positions).toMatchObject([{ symbol: 'SOL', quantity: '0.5' }]);
 	});
 
+	test("a token carries its contract, with DefiLlama's name of the chain; a native or unwrapped coin has none", async () => {
+		wallets[evm] = [
+			position('ethereum', 'ETH', '1', null),
+			position('ethereum', 'AAA', '1', null, { contract: '0xaaa' }),
+			position('binance-smart-chain', 'BBB', '1', 2, { contract: '0xbbb' }),
+			position('zksync-era', 'CCC', '1', null, { contract: '0xccc' }),
+			position('ethereum', 'WBTC', '1', null, { contract: '0x2260' }),
+		];
+		expect((await positions(evm)).map((p) => [p.symbol, p.priceRef])).toEqual([
+			['ETH', undefined],
+			['AAA', 'ethereum:0xaaa'],
+			['BBB', 'bsc:0xbbb'],
+			['CCC', 'era:0xccc'],
+			['BTC', undefined],
+		]);
+	});
+
 	test('an unverified token without a price is dropped', async () => {
 		wallets[evm] = [
 			position('ethereum', 'ETH', '1', 2000),
