@@ -4,9 +4,9 @@
 	$schema: 'https://docs.renovatebot.com/renovate-schema.json',
 	extends: [
 		'config:recommended',
-		'github>alxwlw/stack//renovate/canon.json5#v1',
-		'github>alxwlw/stack//renovate/automerge.json5#v1',
-		'github>alxwlw/stack//renovate/night.json5#v1',
+		'github>alxwlw/canon//renovate/canon.json5#v1',
+		'github>alxwlw/canon//renovate/automerge.json5#v1',
+		'github>alxwlw/canon//renovate/night.json5#v1',
 	],
 	packageRules: [
 		// Wealthfolio gives the vendor-spending addon these modules at runtime: the versions here only

@@ -1,4 +1,4 @@
-# Canon file — sync-managed: edits happen in alxwlw/stack, not here.
+# Canon file — sync-managed: edits happen in alxwlw/canon, not here.
 # Needs a GitHub App: secrets RENOVATE_APP_ID and RENOVATE_APP_PRIVATE_KEY. App permissions: Repository: Checks, Commit
 # statuses, Contents, Issues, Pull requests, Workflows — read and write; Administration, Metadata — read;
 # Organization: Members — read. There is no PAT fallback: without the App the run fails.
