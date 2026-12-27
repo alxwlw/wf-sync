@@ -19,6 +19,7 @@ jobs:
   sync:
     uses: alxwlw/stack/.github/workflows/sync.yml@v1
     with:
+      package: '@alxwlw/stack'
       version: ${{ inputs.version }}
       base: ${{ vars.STACK_SYNC_BASE || '' }}
       registry: ${{ vars.STACK_REGISTRY || '' }}

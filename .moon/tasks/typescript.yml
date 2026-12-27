@@ -1,6 +1,6 @@
 $schema: 'https://moonrepo.dev/schemas/tasks.json'
 
-# Canon file — sync-managed (group moon-tasks): edits happen in alxwlw/stack, not here.
+# Canon file — sync-managed (group moon-tasks): edits happen in alxwlw/canon, not here.
 # Bun is the runtime; pnpm only manages dependencies. A project overriding a task's args
 # sets options.mergeArgs: 'replace' — moon 2.x APPENDS inherited args otherwise.
 # typecheck runs `tsc --noEmit`: projects with `references` (the @alxwlw/tsconfig refs/nest presets)
