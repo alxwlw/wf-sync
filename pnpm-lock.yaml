@@ -294,8 +294,8 @@ importers:
   apps/wf-sync:
     dependencies:
       ccxt:
-        specifier: 4.5.98
-        version: 4.5.98
+        specifier: 4.5.99
+        version: 4.5.99
       yaml:
         specifier: 2.9.1
         version: 2.9.1
@@ -446,12 +446,20 @@ packages:
   '@microsoft/tsdoc@0.17.1':
     resolution: {integrity: sha512-VHyYyyoH63jFoO3shpw9Zfijk5v/9p/VrClW35z0/q6ooK7sSmxpzOkS4iZPxs3vO4XtBW4H38HRAKkAMIK7DA==}
 
-  '@noble/curves@2.2.0':
-    resolution: {integrity: sha512-T/BoHgFXirb0ENSPBquzX0rcjXeM6Lo892a2jlYJkqk83LqZx0l1Of7DzlKJ6jkpvMrkHSnAcgb5JegL8SeIkQ==}
+  '@noble/curves@2.5.0':
+    resolution: {integrity: sha512-5PmvPl+TYtKIANX9oGbLxmwjRI2LDwO4jtu5KdHZxm+jVKpRcs8BGlBj3kZjIPkYnVMyEzEzdSXHtsuhcMuidQ==}
     engines: {node: '>= 20.19.0'}
 
-  '@noble/hashes@2.2.0':
-    resolution: {integrity: sha512-IYqDGiTXab6FniAgnSdZwgWbomxpy9FtYvLKs7wCUs2a8RkITG+DFGO1DM9cr+E3/RgADRpFjrKVaJ1z6sjtEg==}
+  '@noble/curves@2.5.1':
+    resolution: {integrity: sha512-1FShlPp+nntgIrpGmAShGLiF/hOJGFV7oP99Wckc1VQEXnt9NURZQqXwdAe9f/1lC3tbYs30ca3tiGI/Kg0wdQ==}
+    engines: {node: '>= 20.19.0'}
+
+  '@noble/hashes@2.5.0':
+    resolution: {integrity: sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA==}
+    engines: {node: '>= 20.19.0'}
+
+  '@noble/hashes@2.5.1':
+    resolution: {integrity: sha512-mhnBGOEFngMqupzVZ3fN0kiDrb5SMM9mXnG3FE4FlUSR+wRlaUr1P5GGvTc7aaiZfW5ZtDwPMILuy7IyNpIE4g==}
     engines: {node: '>= 20.19.0'}
 
   '@nodelib/fs.scandir@2.1.5':
@@ -1065,11 +1073,11 @@ packages:
   '@rolldown/pluginutils@1.1.2':
     resolution: {integrity: sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==}
 
-  '@scure/base@2.2.0':
-    resolution: {integrity: sha512-b8XEupJibegiXV+tDUseI8oLQc8ei3d/4Jkb2RpbHh3MfE054ov3uIz2dhFkB3FI8iwYkEh0gGCApkrYggkPNg==}
+  '@scure/base@2.5.1':
+    resolution: {integrity: sha512-pi38Cjk4fPUzffos11L3gf7w5WQMcY1PUG96T7FNb7OOdUxpvJaKg/SCSU/O8xaDqoJdcfDj1w3bz75wYW6fqQ==}
 
-  '@scure/starknet@2.2.0':
-    resolution: {integrity: sha512-FPgUFyEgbEG7ewrj9gWUeXpf2b6klBnqcZOSFz6z4ycVCIAeGhNqKQUPlvl2Ka8gfmrbCcdIrImyi+dINr06Uw==}
+  '@scure/starknet@2.5.0':
+    resolution: {integrity: sha512-FwthUTc12ImDFxKOKijoc6IP8kiqll3pYq/bo1CquSzdDXu5N+0OQWh/671Wp2f82O2mGnA/4ly93t1D+Lxm9A==}
     engines: {node: '>= 20.19.0'}
 
   '@sindresorhus/merge-streams@4.0.0':
@@ -1395,14 +1403,9 @@ packages:
   bun-types@1.5.0:
     resolution: {integrity: sha512-HRxf3tNMrtEtkN0nxmBQYyMGxXufB67mFDxuDqxjvBsPsl7w1sdegPZbB7m8I57YhK+wMCNQt3yaKI4NFATr6w==}
 
-  ccxt@4.5.98:
-    resolution: {integrity: sha512-6XUgQBRw9bfN65OBdrNTQRFhcVIEFPwU3cAyazbSEIFjkrsWkmrkAevEuPeTdiXVxihatbkzVpp214uyeAqM8g==}
+  ccxt@4.5.99:
+    resolution: {integrity: sha512-YLHEfQeEyFu2m68XY/yBJqTw02zQozGP3EPCg2VEbwjXxUdkyv1jRyRxsavWnf+/7DZ1Pcao7fPyjlrMeBUSPQ==}
     engines: {node: '>=18.0.0'}
-    peerDependencies:
-      protobufjs: ^7.5.3
-    peerDependenciesMeta:
-      protobufjs:
-        optional: true
 
   character-entities-legacy@3.0.0:
     resolution: {integrity: sha512-RpPp0asT/6ufRm//AJVwpViZbGM/MkjQFxJccQRHmISF/22NBtsHqAWmL+/pmkPWoIUJdWyeVleTl1wydHATVQ==}
@@ -2536,11 +2539,17 @@ snapshots:
 
   '@microsoft/tsdoc@0.17.1': {}
 
-  '@noble/curves@2.2.0':
+  '@noble/curves@2.5.0':
     dependencies:
-      '@noble/hashes': 2.2.0
+      '@noble/hashes': 2.5.0
 
-  '@noble/hashes@2.2.0': {}
+  '@noble/curves@2.5.1':
+    dependencies:
+      '@noble/hashes': 2.5.1
+
+  '@noble/hashes@2.5.0': {}
+
+  '@noble/hashes@2.5.1': {}
 
   '@nodelib/fs.scandir@2.1.5':
     dependencies:
@@ -2933,12 +2942,12 @@ snapshots:
 
   '@rolldown/pluginutils@1.1.2': {}
 
-  '@scure/base@2.2.0': {}
+  '@scure/base@2.5.1': {}
 
-  '@scure/starknet@2.2.0':
+  '@scure/starknet@2.5.0':
     dependencies:
-      '@noble/curves': 2.2.0
-      '@noble/hashes': 2.2.0
+      '@noble/curves': 2.5.0
+      '@noble/hashes': 2.5.0
 
   '@sindresorhus/merge-streams@4.0.0': {}
 
@@ -3205,12 +3214,12 @@ snapshots:
       '@types/node': 26.6.6
       undici-types: 8.13.0
 
-  ccxt@4.5.98:
+  ccxt@4.5.99:
     dependencies:
-      '@noble/curves': 2.2.0
-      '@noble/hashes': 2.2.0
-      '@scure/base': 2.2.0
-      '@scure/starknet': 2.2.0
+      '@noble/curves': 2.5.1
+      '@noble/hashes': 2.5.1
+      '@scure/base': 2.5.1
+      '@scure/starknet': 2.5.0
       undici: 7.30.2
       ws: 8.21.0(bufferutil@4.1.0)
     optionalDependencies:
