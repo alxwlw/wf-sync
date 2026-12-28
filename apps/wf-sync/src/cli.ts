@@ -4,7 +4,7 @@
  *
  *   wf-sync run      [--config config.yaml]   one sync, then exit
  *   wf-sync daemon   [--config config.yaml]   sync every interval_minutes
- *   wf-sync dry-run  [--config config.yaml]   what would be written, nothing goes to Wealthfolio
+ *   wf-sync dry-run  [--config config.yaml]   what the sources report; nothing goes to Wealthfolio
  *   wf-sync check    [--config config.yaml]   test each connector and the Wealthfolio login
  *   wf-sync env      [--config config.yaml]   the variables the config refers to, one per line; exit code
  *                                             1 and no names for a config that the daemon would not start

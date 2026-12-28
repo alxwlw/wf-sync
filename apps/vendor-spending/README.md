@@ -108,6 +108,8 @@ network access and no secrets.
 pnpm exec moon run vendor-spending:lint vendor-spending:format vendor-spending:typecheck vendor-spending:test
 ```
 
+`:test` builds the addon first. Do not start `:build` beside it: both write `dist/`.
+
 The sums come from wf-sync through `@alxwlw/wf-sync/spending`. React, `@wealthfolio/ui`, recharts and
 react-query are given by Wealthfolio and are not in the bundle. So the versions of React, react-query and
 `@wealthfolio/*` here are the ones Wealthfolio ships: Renovate leaves them alone, and they move by hand,
