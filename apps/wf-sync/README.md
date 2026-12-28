@@ -30,7 +30,7 @@ cp config.example.yaml config.yaml
 # .env: WF_PASSWORD, its argon2id hash WF_AUTH_PASSWORD_HASH, WF_SECRET_KEY (commands are in the file)
 # config.yaml: keep the connectors you use, fill in wallet addresses
 docker compose run --rm wf-sync check     # Wealthfolio login + every connector
-docker compose run --rm wf-sync dry-run   # what would be written, nothing goes to Wealthfolio
+docker compose run --rm wf-sync dry-run   # what the sources report; nothing goes to Wealthfolio
 docker compose up -d                      # Wealthfolio + a sync every interval_minutes
 ```
 
@@ -107,13 +107,17 @@ cd apps/wf-sync
 bun src/cli.ts check
 bun src/cli.ts run                # one pass; exit code 2 if a connector failed
 bun src/cli.ts daemon             # a pass every interval_minutes
-bun src/cli.ts dry-run            # what would be written, nothing goes to Wealthfolio
+bun src/cli.ts dry-run            # what the sources report; nothing goes to Wealthfolio
 bun src/cli.ts env                # the variables config.yaml refers to, one per line
 bun src/cli.ts status             # how the daemon's last pass went; --since <time> ignores an older one
 bun src/cli.ts report Infra       # a top-level category per subcategory and month, as charged
 ```
 
-`-v` turns on debug logging; the config path is `-c path` or `WF_SYNC_CONFIG` (default `config.yaml`).
+`dry-run` prints every operation the sources return for the history window, those already in Wealthfolio
+included: it does not say which of them a run would add.
+
+`-v` turns on debug logging, and so does `LOG_LEVEL=debug` in the environment, which also takes `info` (the
+default), `warn` and `error`. The config path is `-c path` or `WF_SYNC_CONFIG` (default `config.yaml`).
 
 ## Keys and tokens
 
@@ -144,7 +148,13 @@ in this file. The copy comes from the first conversion; a later one does not ref
 a file written by a newer version is refused: wf-sync does not start. Beside it the daemon keeps
 `last-pass.json`, the outcome of its last pass, which `status` reads and `run`, `dry-run` and `check` leave alone.
 
-To go back to an older image, with the Docker Compose setup above:
+An image that reads the same layout needs none of the steps below, only one thing first: let a run end with no
+failed connector. A write whose answer was lost is marked in the file until the next run checks it, and an
+image from before that mark takes the saved balance as it is.
+
+The steps are for an image from before the conversion, with the Docker Compose setup above. In another setup
+(Dokploy, say) they are the same: stop the container by its name, and in place of `docker compose run --rm
+--entrypoint sh wf-sync` use `docker run --rm -v <volume of /app/data>:/app/data --entrypoint sh <image>`.
 
 1. Stop wf-sync: `docker compose stop wf-sync`.
 2. Print the time of `state.json.v1`. It is in UTC, so convert it to the time zone you see in Wealthfolio:
@@ -226,7 +236,8 @@ quote becomes `MANUAL` again after 6 hours. A symbol in `pricing.manual_symbols`
 - After each import the balance is reconciled with the bank's. A difference (a hold that settled for
   another amount, say) becomes an adjustment flagged _needs review_: `CREDIT` when there's more money,
   `WITHDRAWAL` when there's less. (Wealthfolio's `ADJUSTMENT` type does not move cash.) A credit limit
-  that changed inside the history window can cause one false adjustment; delete it.
+  that changed inside the history window can cause a false adjustment; the run that brings the next operation
+  adds one that cancels it. Keep both: with only one of them the balance is off by that amount.
 - The API allows one request a minute: the first import takes a minute per 31 days of history per card,
   later runs one request per card. `history_days` is read by the first import only.
 - **Categories.** Each note ends with `[mcc 5411]`, where Wealthfolio's rules can read the code.

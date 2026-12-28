@@ -292,7 +292,8 @@ export class SyncEngine {
 	/**
 	 * The assets of Wealthfolio, asked for once per pass. A quote mode changed there is taken into
 	 * the state on that first read: the interface wins, and the audit then switches back a coin that
-	 * `manual_symbols` names.
+	 * `manual_symbols` names. When that read fails and a later one of the pass succeeds, the coin is
+	 * switched back by the next pass.
 	 */
 	private async storedAssets(): Promise<StoredAsset[]> {
 		if (this.wfAssets) return this.wfAssets;
