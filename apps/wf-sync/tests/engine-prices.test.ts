@@ -535,7 +535,11 @@ describe('prices in a pass', () => {
 		manual('WBT');
 		coin('WBT').mode = 'MARKET';
 
-		await pass(account('Wallet', { symbol: 'WBT', quantity: '2', priceUsd: 30 }));
+		// The empty account comes first: one account without coins does not make the pass one.
+		await pass(
+			account('Empty'),
+			account('Wallet', { symbol: 'WBT', quantity: '2', priceUsd: 30 }),
+		);
 
 		expect(coin('WBT').mode).toBe('MANUAL');
 		expect(saved('WBT')).toBe('MANUAL');

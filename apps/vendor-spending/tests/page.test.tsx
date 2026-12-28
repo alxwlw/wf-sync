@@ -461,6 +461,17 @@ describe('where the table is scrolled to', () => {
 		await screen.findByRole('rowheader', { name: 'Food' });
 		expect((await box()).scrollLeft).toBe(WIDTH);
 	});
+
+	test('so does the table of a category seen before', async () => {
+		mount();
+		await box();
+		await choose('Food');
+		await screen.findByRole('rowheader', { name: 'Food' });
+		(await box()).scrollLeft = 40;
+		await choose('Infra');
+		await button('Software');
+		expect((await box()).scrollLeft).toBe(WIDTH);
+	});
 });
 
 describe('the hints', () => {
