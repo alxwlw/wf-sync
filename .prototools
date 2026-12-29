@@ -1,5 +1,5 @@
 # Canon pins. This file is sync-managed: edits happen in alxwlw/canon, not here.
-proto = "0.65.2"
+proto = "0.65.3"
 node = "26.15.1"
 pnpm = "12.31.0"
 bun = "1.5.0"

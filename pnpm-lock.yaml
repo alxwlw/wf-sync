@@ -184,14 +184,14 @@ settings:
 catalogs:
   dev:
     '@alxwlw/oxlint-config':
-      specifier: 1.29.0
-      version: 1.29.0
+      specifier: 1.29.1
+      version: 1.29.1
     '@alxwlw/stack':
-      specifier: 1.29.0
-      version: 1.29.0
+      specifier: 1.29.1
+      version: 1.29.1
     '@alxwlw/tsconfig':
-      specifier: 1.29.0
-      version: 1.29.0
+      specifier: 1.29.1
+      version: 1.29.1
     '@types/bun':
       specifier: 1.5.0
       version: 1.5.0
@@ -214,13 +214,13 @@ importers:
     devDependencies:
       '@alxwlw/oxlint-config':
         specifier: catalog:dev
-        version: 1.29.0(oxlint-tsgolint@7.1.2000)(oxlint@1.99.0(oxlint-tsgolint@7.1.2000))
+        version: 1.29.1(oxlint-tsgolint@7.1.2000)(oxlint@1.99.0(oxlint-tsgolint@7.1.2000))
       '@alxwlw/stack':
         specifier: catalog:dev
-        version: 1.29.0
+        version: 1.29.1
       '@alxwlw/tsconfig':
         specifier: catalog:dev
-        version: 1.29.0
+        version: 1.29.1
       oxfmt:
         specifier: catalog:dev
         version: 0.84.0
@@ -238,7 +238,7 @@ importers:
     devDependencies:
       '@alxwlw/tsconfig':
         specifier: catalog:dev
-        version: 1.29.0
+        version: 1.29.1
       '@alxwlw/wf-sync':
         specifier: workspace:*
         version: link:../wf-sync
@@ -308,7 +308,7 @@ importers:
         version: 0.1.0
       '@alxwlw/tsconfig':
         specifier: catalog:dev
-        version: 1.29.0
+        version: 1.29.1
       '@types/bun':
         specifier: catalog:dev
         version: 1.5.0
@@ -321,8 +321,8 @@ packages:
   '@alxwlw/dokploy@0.1.0':
     resolution: {integrity: sha512-q8O8wxRJoF11hZuWeIkWyRMF3zsTrPDh1LDmX1HcW/qnkf5Tk6NywKAJDDCBRe+sjeKjoYEoxjLQ24udAASvhA==}
 
-  '@alxwlw/oxlint-config@1.29.0':
-    resolution: {integrity: sha512-GZmSQ0GSeRtsz/AEDaMh4bHbWzst3Xb/DIQtPPJnG0MvGEpBvZeX1x8eb6NzQlsglT0klW8/gcXYFAIKmpVGXQ==}
+  '@alxwlw/oxlint-config@1.29.1':
+    resolution: {integrity: sha512-Qew61+L4YoZSQX6GYgaFjBMik/XbwLW+9x/I35cby1Reb1682WChx33ToCVSlndpxZzgEpdm5TBALfhno/Oq1A==}
     peerDependencies:
       oxlint: '>=1.79.0'
       oxlint-tsgolint: '>=0.25.0'
@@ -339,15 +339,15 @@ packages:
     resolution: {integrity: sha512-xbuemra3HL7mM89Pac+brRQkQgyGcn7TvkPc0ilWMGoyJ/LpNl+Boe8e0dzir03Daxo0XwyMsyw7RxHfqokLCg==}
     hasBin: true
 
-  '@alxwlw/stack@1.29.0':
-    resolution: {integrity: sha512-2Ytw6xzH0eApsZj7LlBiOUjAYgR+6iLnZC/g2nzw4G23f18+jUcJBxnHCWpc7wyxFMQdg3B9QgtynznuWdtGDw==}
+  '@alxwlw/stack@1.29.1':
+    resolution: {integrity: sha512-YOzdvftYdchblfbSDmX06PcIRfnZKOmitLQ9PvlLEooGH3wahx5P+vtwCg9wg/uq1xEXFIXF/m3RkKS9eSp6CQ==}
     hasBin: true
 
   '@alxwlw/stand@0.1.0':
     resolution: {integrity: sha512-Jk1UpD98vSWuLhihbmykb/7DP0H1giG+IjVx3UvRfFfUFrb/SlvGf4CCZ6aSMsyigGzDDurYiKgLH9DtpOceew==}
 
-  '@alxwlw/tsconfig@1.29.0':
-    resolution: {integrity: sha512-+YbCOuz1Mc3aPfBR+l0DwDQXVjmSJtAyJu+C2ERXoHaA2aWeUATv5zYKA1gInXn7Kcls6ojIGpXusnsHJH4i1w==}
+  '@alxwlw/tsconfig@1.29.1':
+    resolution: {integrity: sha512-BaFOTUhsgMT7HZbcV+BJqYsXYguAmkoWnrMghey3SOJn19tE2nF/jz2I1yJQFGwG7wXnUCCxkwBb/2TqfRR+Tw==}
 
   '@babel/code-frame@7.29.20':
     resolution: {integrity: sha512-ftjFDL2cqMzvvK/x59SijatQjZM4E3T3bPdE7SyLerjEKvoVwQ6KZHGNqadPM75GWCIWNf6oH5HhF+0zP1bVIA==}
@@ -2391,7 +2391,7 @@ snapshots:
     dependencies:
       js-yaml: 5.6.1
 
-  '@alxwlw/oxlint-config@1.29.0(oxlint-tsgolint@7.1.2000)(oxlint@1.99.0(oxlint-tsgolint@7.1.2000))':
+  '@alxwlw/oxlint-config@1.29.1(oxlint-tsgolint@7.1.2000)(oxlint@1.99.0(oxlint-tsgolint@7.1.2000))':
     dependencies:
       '@microsoft/tsdoc': 0.17.1
       '@microsoft/tsdoc-config': 0.18.3
@@ -2412,7 +2412,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@alxwlw/stack@1.29.0':
+  '@alxwlw/stack@1.29.1':
     dependencies:
       '@alxwlw/repo-rules': 1.28.0
       '@alxwlw/stack-engine': 1.28.0
@@ -2421,7 +2421,7 @@ snapshots:
 
   '@alxwlw/stand@0.1.0': {}
 
-  '@alxwlw/tsconfig@1.29.0': {}
+  '@alxwlw/tsconfig@1.29.1': {}
 
   '@babel/code-frame@7.29.20':
     dependencies:
