@@ -17,7 +17,7 @@ jobs:
   check:
     uses: alxwlw/stack/.github/workflows/check.yml@v1
     with:
-      package: '@alxwlw/stack'
+      package: '@alxwlw/canon'
       command: stack
       config: .stack.jsonc
       registry: ${{ vars.STACK_REGISTRY || '' }}
