@@ -294,8 +294,8 @@ importers:
   apps/wf-sync:
     dependencies:
       ccxt:
-        specifier: 4.5.99
-        version: 4.5.99
+        specifier: 4.6.0
+        version: 4.6.0
       yaml:
         specifier: 2.9.1
         version: 2.9.1
@@ -1403,8 +1403,8 @@ packages:
   bun-types@1.5.0:
     resolution: {integrity: sha512-HRxf3tNMrtEtkN0nxmBQYyMGxXufB67mFDxuDqxjvBsPsl7w1sdegPZbB7m8I57YhK+wMCNQt3yaKI4NFATr6w==}
 
-  ccxt@4.5.99:
-    resolution: {integrity: sha512-YLHEfQeEyFu2m68XY/yBJqTw02zQozGP3EPCg2VEbwjXxUdkyv1jRyRxsavWnf+/7DZ1Pcao7fPyjlrMeBUSPQ==}
+  ccxt@4.6.0:
+    resolution: {integrity: sha512-0eBGoU4nTcYCEmUyx2he4WOdsAevSS9HIJ4aHhZUVDXzG9xBS8Yb9wvcQCe8hIkg/vHlKdMM4q1ZXVU14F59Qg==}
     engines: {node: '>=18.0.0'}
 
   character-entities-legacy@3.0.0:
@@ -3214,7 +3214,7 @@ snapshots:
       '@types/node': 26.6.6
       undici-types: 8.13.0
 
-  ccxt@4.5.99:
+  ccxt@4.6.0:
     dependencies:
       '@noble/curves': 2.5.1
       '@noble/hashes': 2.5.1
