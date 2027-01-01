@@ -7,15 +7,15 @@ catalogs:
     oxlint-tsgolint: 7.1.2000
     oxfmt: 0.84.0
     '@types/bun': 1.5.0
-    '@alxwlw/canon': 1.30.1
-    '@alxwlw/oxlint-config': 1.30.1
-    '@alxwlw/tsconfig': 1.30.1
+    '@alxwlw/canon': 1.31.0
+    '@alxwlw/oxlint-config': 1.31.0
+    '@alxwlw/tsconfig': 1.31.0
 minimumReleaseAgeExclude:
-  - '@alxwlw/oxlint-config@1.30.0 || 1.30.1'
-  - '@alxwlw/canon@1.30.0 || 1.30.1'
-  - '@alxwlw/tsconfig@1.30.0 || 1.30.1'
-  - '@alxwlw/repo-rules@1.28.4 || 1.28.5'
-  - '@alxwlw/stack-engine@1.28.4 || 1.28.5'
+  - '@alxwlw/oxlint-config@1.30.1 || 1.31.0'
+  - '@alxwlw/canon@1.30.1 || 1.31.0'
+  - '@alxwlw/tsconfig@1.30.1 || 1.31.0'
+  - '@alxwlw/repo-rules@1.28.5 || 1.29.0'
+  - '@alxwlw/stack-engine@1.28.5 || 1.29.0'
   - '@alxwlw/dokploy@0.1.0'
   - '@alxwlw/stand@0.1.0'
 # wf-sync: ccxt's postinstall only prints a banner; bufferutil is an optional native addon of ws.
